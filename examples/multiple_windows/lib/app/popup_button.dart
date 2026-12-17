@@ -29,11 +29,8 @@ class _PopupButtonState extends State<PopupButton> {
     return OutlinedButton(
       onPressed: () => setState(() => showPopup = !showPopup),
       child: ViewAnchorLayoutBuilder(
+        enabled: showPopup,
         viewBuilder: (BuildContext context, ViewAnchorLayoutInfo info) {
-          if (!showPopup) {
-            return null;
-          }
-
           return _PopupWindow(
             parent: widget.parentController,
             windowSettings: WindowSettingsAccessor.of(context),

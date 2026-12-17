@@ -45,15 +45,9 @@ class _MyAppState extends State<MyApp> {
       home: Scaffold(
         body: Center(
           child: ViewAnchorLayoutBuilder(
+            enabled: showPopup,
             viewBuilder: (BuildContext context, ViewAnchorLayoutInfo info) {
-              if (!showPopup) {
-                return null;
-              }
-
-              return MyPopupWindow(
-                parent: WindowScope.of(context),
-                anchorRect: info.childRect,
-              );
+              return MyPopupWindow(parent: WindowScope.of(context), anchorRect: info.childRect);
             },
             child: OutlinedButton(
               onPressed: () => setState(() => showPopup = !showPopup),

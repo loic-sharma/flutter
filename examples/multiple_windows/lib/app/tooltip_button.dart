@@ -29,11 +29,8 @@ class _TooltipButtonState extends State<TooltipButton> {
     return OutlinedButton(
       onPressed: () => setState(() => showTooltip = !showTooltip),
       child: ViewAnchorLayoutBuilder(
+        enabled: showTooltip,
         viewBuilder: (BuildContext context, ViewAnchorLayoutInfo info) {
-          if (!showTooltip) {
-            return null;
-          }
-
           return _TooltipWindow(
             parent: widget.parentController,
             windowSettings: WindowSettingsAccessor.of(context),

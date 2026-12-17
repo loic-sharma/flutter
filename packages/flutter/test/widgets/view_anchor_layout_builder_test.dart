@@ -24,6 +24,7 @@ void main() {
   isWindowingEnabled = true;
 
   Widget buildAnchor({
+    bool enabled = true,
     required ViewAnchorLayoutWidgetBuilder viewBuilder,
     EdgeInsets padding = const EdgeInsets.only(left: 10, top: 20),
     Size anchorSize = const Size(30, 40),
@@ -34,6 +35,7 @@ void main() {
       child: Padding(
         padding: padding,
         child: ViewAnchorLayoutBuilder(
+          enabled: enabled,
           viewBuilder: viewBuilder,
           child: child ?? SizedBox.fromSize(size: anchorSize),
         ),
@@ -229,35 +231,253 @@ void main() {
     );
   });
 
-  testWidgets('viewBuilder can return null to build no side views', (WidgetTester tester) async {
+  testWidgets('disabled ViewAnchorLayoutBuilder builds no side views and preserves child state', (
+    WidgetTester tester,
+  ) async {
     final sideView = FakeView(tester.view);
-    final childKey = GlobalKey<_CounterState>();
+    var buildCount = 0;
     Iterable<FlutterView> renderedViews() =>
         tester.binding.renderViews.map((RenderView view) => view.flutterView);
-    Widget build({required bool showSideView}) {
+    Widget build({required bool enabled}) {
       return buildAnchor(
+        enabled: enabled,
         viewBuilder: (BuildContext context, ViewAnchorLayoutInfo info) {
-          if (!showSideView) {
-            return null;
-          }
+          buildCount += 1;
           return View(view: sideView, child: const SizedBox.shrink());
         },
-        child: _Counter(key: childKey),
+        child: const _Counter(),
       );
     }
 
-    await tester.pumpWidget(build(showSideView: false));
+    await tester.pumpWidget(build(enabled: false));
     expect(tester.takeException(), isNull);
+    expect(buildCount, 0);
     expect(renderedViews(), isNot(contains(sideView)));
-    final _CounterState state = childKey.currentState!;
+    final _CounterState state = tester.state<_CounterState>(find.byType(_Counter));
 
-    await tester.pumpWidget(build(showSideView: true));
+    await tester.pumpWidget(build(enabled: true));
+    expect(buildCount, 1);
     expect(renderedViews(), contains(sideView));
-    expect(childKey.currentState, same(state));
+    expect(tester.state<_CounterState>(find.byType(_Counter)), same(state));
 
-    await tester.pumpWidget(build(showSideView: false));
+    await tester.pumpWidget(build(enabled: false));
+    expect(buildCount, 1);
     expect(renderedViews(), isNot(contains(sideView)));
-    expect(childKey.currentState, same(state));
+    expect(tester.state<_CounterState>(find.byType(_Counter)), same(state));
+  });
+
+  testWidgets(
+    'disabled ViewAnchorLayoutBuilder attaches no child PipelineOwner or frame callbacks',
+    (WidgetTester tester) async {
+      final translation = ValueNotifier<Offset>(Offset.zero);
+      addTearDown(translation.dispose);
+      final unrelated = ValueNotifier<int>(0);
+      addTearDown(unrelated.dispose);
+      var buildCount = 0;
+
+      List<PipelineOwner> childPipelineOwners(PipelineOwner owner) {
+        final children = <PipelineOwner>[];
+        owner.visitChildren(children.add);
+        return children;
+      }
+
+      await tester.pumpWidget(
+        Align(
+          alignment: Alignment.topLeft,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ValueListenableBuilder<int>(
+                valueListenable: unrelated,
+                builder: (BuildContext context, int value, Widget? child) {
+                  return SizedBox(width: 10 + value.toDouble(), height: 10);
+                },
+              ),
+              ValueListenableBuilder<Offset>(
+                valueListenable: translation,
+                builder: (BuildContext context, Offset value, Widget? child) {
+                  return Transform.translate(offset: value, child: child);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 10, top: 20),
+                  child: ViewAnchorLayoutBuilder(
+                    enabled: false,
+                    viewBuilder: (BuildContext context, ViewAnchorLayoutInfo info) {
+                      buildCount += 1;
+                      return const ViewCollection(views: <Widget>[]);
+                    },
+                    child: const SizedBox(width: 30, height: 40),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final PipelineOwner surroundingOwner = tester
+          .renderObject(find.byType(ViewAnchorLayoutBuilder))
+          .owner!;
+      expect(buildCount, 0);
+      expect(childPipelineOwners(surroundingOwner), isEmpty);
+      expect(tester.binding.transientCallbackCount, 0);
+
+      // Unrelated frame produces no deferred layout work or frame callbacks.
+      unrelated.value += 1;
+      await tester.pump();
+      expect(buildCount, 0);
+      expect(childPipelineOwners(surroundingOwner), isEmpty);
+      expect(tester.binding.transientCallbackCount, 0);
+
+      // Paint-only ancestor transform produces no deferred layout work or frame callbacks.
+      translation.value = const Offset(100, 200);
+      await tester.pump();
+      expect(buildCount, 0);
+      expect(childPipelineOwners(surroundingOwner), isEmpty);
+      expect(tester.binding.transientCallbackCount, 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    },
+  );
+
+  testWidgets('toggling enabled lays out in the same frame and detaches cleanly', (
+    WidgetTester tester,
+  ) async {
+    final sideView = FakeView(tester.view);
+    final GlobalKey sideViewChildKey = GlobalKey();
+    final infos = <ViewAnchorLayoutInfo>[];
+    final translation = ValueNotifier<Offset>(Offset.zero);
+    addTearDown(translation.dispose);
+    final enabled = ValueNotifier<bool>(false);
+    addTearDown(enabled.dispose);
+
+    Iterable<FlutterView> renderedViews() =>
+        tester.binding.renderViews.map((RenderView view) => view.flutterView);
+    List<PipelineOwner> childPipelineOwners(PipelineOwner owner) {
+      final children = <PipelineOwner>[];
+      owner.visitChildren(children.add);
+      return children;
+    }
+
+    await tester.pumpWidget(
+      Align(
+        alignment: Alignment.topLeft,
+        child: ValueListenableBuilder<Offset>(
+          valueListenable: translation,
+          builder: (BuildContext context, Offset offset, Widget? child) {
+            return Transform.translate(offset: offset, child: child);
+          },
+          child: Padding(
+            padding: const EdgeInsets.only(left: 10, top: 20),
+            child: ValueListenableBuilder<bool>(
+              valueListenable: enabled,
+              builder: (BuildContext context, bool isEnabled, Widget? child) {
+                return ViewAnchorLayoutBuilder(
+                  enabled: isEnabled,
+                  viewBuilder: (BuildContext context, ViewAnchorLayoutInfo info) {
+                    infos.add(info);
+                    return View(
+                      view: sideView,
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: SizedBox(
+                          key: sideViewChildKey,
+                          width: info.childRect.right,
+                          height: 5,
+                        ),
+                      ),
+                    );
+                  },
+                  child: child!,
+                );
+              },
+              child: const SizedBox(width: 30, height: 40),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final PipelineOwner surroundingOwner = tester
+        .renderObject(find.byType(ViewAnchorLayoutBuilder))
+        .owner!;
+    expect(infos, isEmpty);
+    expect(renderedViews(), isNot(contains(sideView)));
+    expect(childPipelineOwners(surroundingOwner), isEmpty);
+    expect(tester.binding.transientCallbackCount, 0);
+
+    // Move the anchor while disabled.
+    translation.value = const Offset(100, 200);
+    await tester.pump();
+    expect(infos, isEmpty);
+    expect(childPipelineOwners(surroundingOwner), isEmpty);
+    expect(tester.binding.transientCallbackCount, 0);
+
+    // Enable: builds and lays out in the same frame with the up-to-date childRect.
+    enabled.value = true;
+    await tester.pump();
+    expect(infos, hasLength(1));
+    expect(infos.single.childRect, const Rect.fromLTWH(110, 220, 30, 40));
+    expect(renderedViews(), contains(sideView));
+    final RenderBox sideBox = tester.renderObject(find.byKey(sideViewChildKey));
+    expect(sideBox.debugNeedsLayout, isFalse);
+    expect(sideBox.size, const Size(140, 5));
+    expect(childPipelineOwners(surroundingOwner), hasLength(1));
+    expect(tester.binding.transientCallbackCount, 1);
+
+    // Disable: removes the side view and detaches its PipelineOwner and frame callback.
+    enabled.value = false;
+    await tester.pump();
+    expect(renderedViews(), isNot(contains(sideView)));
+    expect(childPipelineOwners(surroundingOwner), isEmpty);
+    expect(tester.binding.transientCallbackCount, 0);
+  });
+
+  testWidgets('reparenting via GlobalKey preserves paint-transform tracking', (
+    WidgetTester tester,
+  ) async {
+    final sideView = FakeView(tester.view);
+    final GlobalKey anchorKey = GlobalKey();
+    final infos = <ViewAnchorLayoutInfo>[];
+    final translation = ValueNotifier<Offset>(Offset.zero);
+    addTearDown(translation.dispose);
+
+    Widget build({required bool firstSlot}) {
+      final anchor = ViewAnchorLayoutBuilder(
+        key: anchorKey,
+        viewBuilder: (BuildContext context, ViewAnchorLayoutInfo info) {
+          infos.add(info);
+          return View(view: sideView, child: const SizedBox.shrink());
+        },
+        child: const SizedBox(width: 30, height: 40),
+      );
+      return Align(
+        alignment: Alignment.topLeft,
+        child: ValueListenableBuilder<Offset>(
+          valueListenable: translation,
+          builder: (BuildContext context, Offset offset, Widget? child) {
+            return Transform.translate(offset: offset, child: child);
+          },
+          child: firstSlot
+              ? Padding(padding: const EdgeInsets.only(left: 10, top: 20), child: anchor)
+              : DecoratedBox(
+                  decoration: const BoxDecoration(),
+                  child: Padding(padding: const EdgeInsets.only(left: 50, top: 60), child: anchor),
+                ),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(build(firstSlot: true));
+    expect(infos.last.childRect, const Rect.fromLTWH(10, 20, 30, 40));
+
+    // Reparent the ViewAnchorLayoutBuilder via GlobalKey, triggering deactivate/activate.
+    await tester.pumpWidget(build(firstSlot: false));
+    expect(infos.last.childRect, const Rect.fromLTWH(50, 60, 30, 40));
+
+    // Paint-only ancestor transforms must continue to trigger updates.
+    translation.value = const Offset(100, 200);
+    await tester.pump();
+    expect(infos.last.childRect, const Rect.fromLTWH(150, 260, 30, 40));
   });
 
   testWidgets('works with semantics enabled', (WidgetTester tester) async {
@@ -357,7 +577,7 @@ class _RecordingTooltipWindowController extends TooltipWindowController {
 }
 
 class _Counter extends StatefulWidget {
-  const _Counter({super.key});
+  const _Counter();
 
   @override
   State<_Counter> createState() => _CounterState();

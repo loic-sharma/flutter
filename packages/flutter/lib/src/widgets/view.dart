@@ -769,10 +769,8 @@ class ViewAnchor extends StatelessWidget {
 }
 
 /// The signature of [ViewAnchorLayoutBuilder.viewBuilder].
-///
-/// Returns null if there is currently no anchored view.
 @internal
-typedef ViewAnchorLayoutWidgetBuilder = Widget? Function(
+typedef ViewAnchorLayoutWidgetBuilder = Widget Function(
   BuildContext context,
   ViewAnchorLayoutInfo info,
 );
@@ -810,27 +808,38 @@ extension type ViewAnchorLayoutInfo._((Size childSize, Matrix4 childPaintTransfo
 /// [ViewAnchor.view] slot: it must be a [View] or a [ViewCollection], which
 /// may be wrapped in other non-[RenderObjectWidget]s.
 ///
-/// The [viewBuilder] is called again when the layout information changes,
-/// including when the [child] is moved by a paint-only change (for example, a
-/// [Transform] ancestor). The layout information is checked in every frame.
+/// When [enabled] is true, the layout information is checked in every frame,
+/// and [viewBuilder] is called again when it changes, including when the
+/// [child] is moved by a paint-only change (for example, a [Transform]
+/// ancestor).
+///
+/// When [enabled] is false, no side views are built and layout tracking is
+/// disabled. Toggling [enabled] preserves the state of [child].
 ///
 /// While the [child] has no layout information (for example, before its first
 /// layout), [viewBuilder] is not called and no side views are built.
-///
-/// The [viewBuilder] may return null if there is currently no anchored view.
 ///
 /// The paint transform cannot be computed if a [RenderFollowerLayer] (for
 /// example, a `CompositedTransformFollower`) is between the [child] and the
 /// root of the [View], as its paint transform is only established after the
 /// layout phase.
 @internal
-class ViewAnchorLayoutBuilder extends StatefulWidget {
+class ViewAnchorLayoutBuilder extends Widget {
   /// Creates a [ViewAnchorLayoutBuilder] widget.
-  const ViewAnchorLayoutBuilder({super.key, required this.viewBuilder, required this.child});
+  const ViewAnchorLayoutBuilder({
+    super.key,
+    this.enabled = true,
+    required this.viewBuilder,
+    required this.child,
+  });
+
+  /// Whether to build side views and track the [child]'s layout.
+  ///
+  /// When false, [viewBuilder] is not called, no side views are built, and
+  /// layout tracking is disabled. Defaults to true.
+  final bool enabled;
 
   /// Builds the side views using the [child]'s layout.
-  ///
-  /// Returns null if there is currently no anchored view.
   final ViewAnchorLayoutWidgetBuilder viewBuilder;
 
   /// The widget below this widget in the tree.
@@ -840,43 +849,106 @@ class ViewAnchorLayoutBuilder extends StatefulWidget {
   final Widget child;
 
   @override
-  State<ViewAnchorLayoutBuilder> createState() => _ViewAnchorLayoutBuilderState();
+  Element createElement() => _ViewAnchorLayoutBuilderElement(this);
 }
 
-class _ViewAnchorLayoutBuilderState extends State<ViewAnchorLayoutBuilder> {
-  final _ViewAnchorLink _link = _ViewAnchorLink();
+class _ViewAnchorLayoutBuilderElement extends Element {
+  _ViewAnchorLayoutBuilderElement(ViewAnchorLayoutBuilder super.widget);
+
+  Element? _childElement;
+  Element? _viewElement;
+
+  static const Object _viewSlot = Object();
 
   @override
-  Widget build(BuildContext context) {
-    return ViewAnchor(
-      view: _DeferredViewBuilder(link: _link, builder: widget.viewBuilder),
-      child: _ViewAnchorTarget(link: _link, child: widget.child),
-    );
+  void mount(Element? parent, Object? newSlot) {
+    super.mount(parent, newSlot);
+    assert(_childElement == null);
+    assert(_viewElement == null);
+    rebuild();
   }
-}
 
-// Connects the anchor's render object in the surrounding view to the
-// deferred view builder in the view slot.
-class _ViewAnchorLink {
-  _RenderViewAnchorTarget? _target;
+  @override
+  void update(ViewAnchorLayoutBuilder newWidget) {
+    super.update(newWidget);
+    rebuild(force: true);
+  }
+
+  @override
+  void attachRenderObject(Object? newSlot) {
+    assert(slot == null);
+    _childElement?.attachRenderObject(newSlot);
+    _viewElement?.attachRenderObject(_viewSlot);
+    updateSlot(newSlot);
+  }
+
+  @override
+  bool debugExpectsRenderObjectForSlot(Object? slot) => slot != _viewSlot;
+
+  @override
+  void performRebuild() {
+    final typedWidget = widget as ViewAnchorLayoutBuilder;
+    _childElement = updateChild(_childElement, typedWidget.child, slot);
+    _viewElement = updateChild(
+      _viewElement,
+      typedWidget.enabled
+          ? LookupBoundary(
+              child: _DeferredViewBuilder(anchor: this, builder: typedWidget.viewBuilder),
+            )
+          : null,
+      _viewSlot,
+    );
+    super.performRebuild(); // clears the dirty flag
+  }
+
+  @override
+  void forgetChild(Element child) {
+    assert(child == _childElement || child == _viewElement);
+    if (child == _childElement) {
+      _childElement = null;
+    } else {
+      _viewElement = null;
+    }
+    super.forgetChild(child);
+  }
+
+  @override
+  void visitChildren(ElementVisitor visitor) {
+    if (_childElement != null) {
+      visitor(_childElement!);
+    }
+    if (_viewElement != null) {
+      visitor(_viewElement!);
+    }
+  }
+
+  @override
+  bool get debugDoingBuild => false; // This element does not have a concept of "building".
+
+  @override
+  Element? get renderObjectAttachingChild => _childElement;
+
+  @override
+  List<DiagnosticsNode> debugDescribeChildren() {
+    return <DiagnosticsNode>[
+      ?_childElement?.toDiagnosticsNode(),
+      ?_viewElement?.toDiagnosticsNode(name: 'view', style: DiagnosticsTreeStyle.offstage),
+    ];
+  }
 
   // Must only be called once the surrounding view has finished its layout.
-  ViewAnchorLayoutInfo? computeLayoutInfo() {
-    final _RenderViewAnchorTarget? target = _target;
-    if (target == null || !target.attached || !target.hasSize) {
+  ViewAnchorLayoutInfo? _computeLayoutInfo() {
+    final RenderObject? target = findRenderObject();
+    if (target is! RenderBox || !target.attached || !target.hasSize) {
       return null;
     }
 
-    // Compute the paint transform relative to the RenderView's child instead
-    // of the RenderView, as the RenderView's transform converts logical pixels
-    // to physical pixels.
-    RenderObject root = target;
-    for (
-      RenderObject? node = target.parent;
-      node != null && node is! RenderView;
-      node = node.parent
-    ) {
-      assert(() {
+    assert(() {
+      for (
+        RenderObject? node = target.parent;
+        node != null && node is! RenderView;
+        node = node.parent
+      ) {
         if (node is RenderFollowerLayer) {
           throw FlutterError.fromParts(<DiagnosticsNode>[
             ErrorSummary(
@@ -888,69 +960,20 @@ class _ViewAnchorLink {
             ),
           ]);
         }
-        return true;
-      }());
-      root = node;
-    }
-    return ViewAnchorLayoutInfo._((target.size, target.getTransformTo(root)));
+      }
+      return true;
+    }());
+    return ViewAnchorLayoutInfo._((target.size, target.getTransformTo(null)));
   }
 }
 
-class _ViewAnchorTarget extends SingleChildRenderObjectWidget {
-  const _ViewAnchorTarget({required this.link, required super.child});
-
-  final _ViewAnchorLink link;
-
-  @override
-  _RenderViewAnchorTarget createRenderObject(BuildContext context) {
-    return _RenderViewAnchorTarget(link);
-  }
-
-  @override
-  void updateRenderObject(BuildContext context, _RenderViewAnchorTarget renderObject) {
-    renderObject.link = link;
-  }
-}
-
-class _RenderViewAnchorTarget extends RenderProxyBox {
-  _RenderViewAnchorTarget(this._link);
-
-  _ViewAnchorLink get link => _link;
-  _ViewAnchorLink _link;
-  set link(_ViewAnchorLink value) {
-    if (value == _link) {
-      return;
-    }
-    if (_link._target == this) {
-      _link._target = null;
-    }
-    _link = value;
-    if (attached) {
-      _link._target = this;
-    }
-  }
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _link._target = this;
-  }
-
-  @override
-  void detach() {
-    if (_link._target == this) {
-      _link._target = null;
-    }
-    super.detach();
-  }
-}
-
-// Occupies the view slot of a ViewAnchor and builds the side views in a layout
-// callback, after the surrounding view has finished its layout.
+// Occupies the view slot of a ViewAnchorLayoutBuilder and builds the side
+// views in a layout callback, after the surrounding view has finished its
+// layout.
 class _DeferredViewBuilder extends RenderObjectWidget {
-  const _DeferredViewBuilder({required this.link, required this.builder});
+  const _DeferredViewBuilder({required this.anchor, required this.builder});
 
-  final _ViewAnchorLink link;
+  final _ViewAnchorLayoutBuilderElement anchor;
   final ViewAnchorLayoutWidgetBuilder builder;
 
   @override
@@ -1130,7 +1153,7 @@ class _DeferredViewBuilderElement extends RenderTreeRootElement {
 
   void _rebuild() {
     final typedWidget = widget as _DeferredViewBuilder;
-    final ViewAnchorLayoutInfo? layoutInfo = typedWidget.link.computeLayoutInfo();
+    final ViewAnchorLayoutInfo? layoutInfo = typedWidget.anchor._computeLayoutInfo();
 
     @pragma('vm:notify-debugger-on-exception')
     void updateChildCallback() {
@@ -1205,10 +1228,12 @@ class _RenderDeferredViewRoot extends RenderObject with RenderObjectWithLayoutCa
     // Paint-only changes, like a Transform ancestor of the anchor changing,
     // do not mark this render object as needing layout. Re-check the anchor's
     // layout in the next frame, if a frame is produced.
-    _frameCallbackId ??= SchedulerBinding.instance.scheduleFrameCallback(
-      _handleFrame,
-      scheduleNewFrame: false,
-    );
+    if (attached) {
+      _frameCallbackId ??= SchedulerBinding.instance.scheduleFrameCallback(
+        _handleFrame,
+        scheduleNewFrame: false,
+      );
+    }
   }
 
   void _handleFrame(Duration timestamp) {
@@ -1216,11 +1241,28 @@ class _RenderDeferredViewRoot extends RenderObject with RenderObjectWithLayoutCa
     markNeedsLayout();
   }
 
-  @override
-  void dispose() {
+  void _cancelFrameCallback() {
     if (_frameCallbackId case final int frameCallbackId) {
       SchedulerBinding.instance.cancelFrameCallbackWithId(frameCallbackId);
+      _frameCallbackId = null;
     }
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    markNeedsLayout();
+  }
+
+  @override
+  void detach() {
+    _cancelFrameCallback();
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _cancelFrameCallback();
     super.dispose();
   }
 
