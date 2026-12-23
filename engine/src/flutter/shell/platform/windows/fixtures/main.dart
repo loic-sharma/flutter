@@ -6,7 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:io' as io;
-import 'dart:typed_data' show ByteData, Float64List, Int32List, Uint8List;
+import 'dart:typed_data' show ByteData, Endian, Float64List, Int32List, Uint8List;
 import 'dart:ui' as ui;
 
 // Signals a waiting latch in the native test.
@@ -556,5 +556,249 @@ Future<void> sendSemanticsTree() async {
 
   ui.PlatformDispatcher.instance.setSemanticsTreeEnabled(true);
   view1.updateSemantics(createSemanticsUpdate(view1.viewId + 1));
+  signal();
+}
+
+int? _readStandardInt(ByteData data, int offset, List<int> nextOffset) {
+  if (offset >= data.lengthInBytes) {
+    return null;
+  }
+  final int magic = data.getUint8(offset);
+  if (magic == 3 && offset + 5 <= data.lengthInBytes) {
+    nextOffset[0] = offset + 5;
+    return data.getInt32(offset + 1, Endian.host);
+  }
+  if (magic == 4 && offset + 9 <= data.lengthInBytes) {
+    nextOffset[0] = offset + 9;
+    return data.getInt64(offset + 1, Endian.host);
+  }
+  return null;
+}
+
+ByteData _encodeStandardMethodCall(String method, Map<String, Object>? mapArgs) {
+  const valueNull = 0;
+  const valueInt32 = 3;
+  const valueString = 7;
+  const valueMap = 13;
+
+  final List<int> methodBytes = utf8.encode(method);
+  final bytes = <int>[valueString, methodBytes.length, ...methodBytes];
+  if (mapArgs == null) {
+    bytes.add(valueNull);
+  } else {
+    bytes.add(valueMap);
+    bytes.add(mapArgs.length);
+    for (final MapEntry<String, Object> entry in mapArgs.entries) {
+      final List<int> keyBytes = utf8.encode(entry.key);
+      bytes.add(valueString);
+      bytes.add(keyBytes.length);
+      bytes.addAll(keyBytes);
+      final Object value = entry.value;
+      if (value is String) {
+        final List<int> valBytes = utf8.encode(value);
+        bytes.add(valueString);
+        bytes.add(valBytes.length);
+        bytes.addAll(valBytes);
+      } else if (value is int) {
+        final intBuf = ByteData(4)..setInt32(0, value, Endian.host);
+        bytes.add(valueInt32);
+        bytes.addAll(intBuf.buffer.asUint8List());
+      }
+    }
+  }
+  return ByteData.sublistView(Uint8List.fromList(bytes));
+}
+
+Future<ByteData?> _sendPlatformMessageFuture(String channel, ByteData? data) {
+  final completer = Completer<ByteData?>();
+  ui.PlatformDispatcher.instance.sendPlatformMessage(
+    channel,
+    data,
+    (ByteData? response) => completer.complete(response),
+  );
+  return completer.future;
+}
+
+@pragma('vm:entry-point')
+void conformanceInputChannelHarness() {
+  ui.PlatformDispatcher.instance.onKeyData = (ui.KeyData data) => false;
+
+  ui.channelBuffers.setListener('flutter/keyevent', (
+    ByteData? data,
+    ui.PlatformMessageResponseCallback callback,
+  ) async {
+    final String payload = data == null
+        ? ''
+        : utf8.decode(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    signalStringValue('keyevent:$payload');
+    callback(ByteData.sublistView(utf8.encode('{"handled":false}')));
+  });
+
+  ui.channelBuffers.setListener('flutter/textinput', (
+    ByteData? data,
+    ui.PlatformMessageResponseCallback callback,
+  ) async {
+    final String payload = data == null
+        ? ''
+        : utf8.decode(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    signalStringValue('textinput:$payload');
+    callback(ByteData.sublistView(utf8.encode('[null]')));
+  });
+
+  ui.channelBuffers.setListener('flutter/unittest', (
+    ByteData? data,
+    ui.PlatformMessageResponseCallback callback,
+  ) async {
+    final String command = data == null
+        ? ''
+        : utf8.decode(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    callback(null);
+
+    if (command == 'activateSystemCursor') {
+      final ByteData? reply = await _sendPlatformMessageFuture(
+        'flutter/mousecursor',
+        _encodeStandardMethodCall('activateSystemCursor', <String, Object>{
+          'device': 0,
+          'kind': 'click',
+        }),
+      );
+      if (reply != null &&
+          reply.lengthInBytes >= 2 &&
+          reply.getUint8(0) == 0 &&
+          reply.getUint8(1) == 0) {
+        signalStringValue('cursor:ok');
+      } else {
+        signalStringValue('cursor:unexpected');
+      }
+    } else if (command == 'activateSystemCursorMissingKind') {
+      final ByteData? reply = await _sendPlatformMessageFuture(
+        'flutter/mousecursor',
+        _encodeStandardMethodCall('activateSystemCursor', <String, Object>{}),
+      );
+      if (reply != null && reply.lengthInBytes >= 2 && reply.getUint8(0) == 1) {
+        signalStringValue('cursor_err:ok');
+      } else {
+        signalStringValue('cursor_err:unexpected');
+      }
+    } else if (command == 'getKeyboardState') {
+      final ByteData? reply = await _sendPlatformMessageFuture(
+        'flutter/keyboard',
+        _encodeStandardMethodCall('getKeyboardState', null),
+      );
+      if (reply == null ||
+          reply.lengthInBytes < 3 ||
+          reply.getUint8(0) != 0 ||
+          reply.getUint8(1) != 13) {
+        signalStringValue('kbd:unexpected');
+        return;
+      }
+      final int count = reply.getUint8(2);
+      var offset = 3;
+      final nextOffset = <int>[offset];
+      var hasA = false;
+      for (var i = 0; i < count; i++) {
+        final int? phys = _readStandardInt(reply, offset, nextOffset);
+        if (phys == null) {
+          signalStringValue('kbd:decode_key_error');
+          return;
+        }
+        offset = nextOffset[0];
+        final int? log = _readStandardInt(reply, offset, nextOffset);
+        if (log == null) {
+          signalStringValue('kbd:decode_val_error');
+          return;
+        }
+        offset = nextOffset[0];
+        if (phys == 0x70004 && log == 0x61) {
+          hasA = true;
+        }
+      }
+      signalStringValue('kbd:hasA=$hasA');
+    } else if (command == 'setTextInputClient') {
+      final String setClientJson = json.encode(<String, Object?>{
+        'method': 'TextInput.setClient',
+        'args': <Object?>[
+          1,
+          <String, Object?>{
+            'viewId': 0,
+            'inputAction': 'TextInputAction.done',
+            'inputType': <String, Object?>{'name': 'TextInputType.text'},
+          },
+        ],
+      });
+      final ByteData? setReply = await _sendPlatformMessageFuture(
+        'flutter/textinput',
+        ByteData.sublistView(utf8.encode(setClientJson)),
+      );
+      final String showJson = json.encode(<String, Object?>{
+        'method': 'TextInput.show',
+        'args': null,
+      });
+      final ByteData? showReply = await _sendPlatformMessageFuture(
+        'flutter/textinput',
+        ByteData.sublistView(utf8.encode(showJson)),
+      );
+      final String setStr = setReply == null
+          ? ''
+          : utf8.decode(
+              setReply.buffer.asUint8List(setReply.offsetInBytes, setReply.lengthInBytes),
+            );
+      final String showStr = showReply == null
+          ? ''
+          : utf8.decode(
+              showReply.buffer.asUint8List(showReply.offsetInBytes, showReply.lengthInBytes),
+            );
+      if (setStr == '[null]' && showStr == '[null]') {
+        signalStringValue('textinput_ready');
+      } else {
+        signalStringValue('textinput_err:$setStr|$showStr');
+      }
+    } else if (command == 'clearTextInputClient') {
+      final String clearJson = json.encode(<String, Object?>{
+        'method': 'TextInput.clearClient',
+        'args': <Object?>[1],
+      });
+      await _sendPlatformMessageFuture(
+        'flutter/textinput',
+        ByteData.sublistView(utf8.encode(clearJson)),
+      );
+      signalStringValue('textinput_cleared');
+    }
+  });
+
+  signal();
+}
+
+@pragma('vm:entry-point')
+void conformancePlatformViewCreate() {
+  ui.channelBuffers.setListener('flutter/unittest', (
+    ByteData? data,
+    ui.PlatformMessageResponseCallback callback,
+  ) async {
+    callback(null);
+    final ByteData? okReply = await _sendPlatformMessageFuture(
+      'flutter/platform_views',
+      _encodeStandardMethodCall('create', <String, Object>{'viewType': 'type', 'id': 0}),
+    );
+    if (okReply == null ||
+        okReply.lengthInBytes < 2 ||
+        okReply.getUint8(0) != 0 ||
+        okReply.getUint8(1) != 0) {
+      signalStringValue('create_ok_failed');
+      return;
+    }
+
+    final ByteData? errReply = await _sendPlatformMessageFuture(
+      'flutter/platform_views',
+      _encodeStandardMethodCall('create', <String, Object>{'id': 1}),
+    );
+    if (errReply == null || errReply.lengthInBytes < 2 || errReply.getUint8(0) != 1) {
+      signalStringValue('create_err_failed');
+      return;
+    }
+
+    signalStringValue('ok');
+  });
+
   signal();
 }

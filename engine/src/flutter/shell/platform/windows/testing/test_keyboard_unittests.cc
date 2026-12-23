@@ -8,6 +8,7 @@
 #include "gtest/gtest.h"
 
 namespace flutter {
+namespace windows_embedder {
 namespace testing {
 
 TEST(TestKeyboard, CloneString) {
@@ -18,13 +19,15 @@ TEST(TestKeyboard, CloneString) {
   delete[] cloned_str1;
 
   EXPECT_EQ(clone_string(nullptr), nullptr);
-};
+}
 
 TEST(TestKeyboard, CreateKeyEventLparam) {
-  EXPECT_EQ(CreateKeyEventLparam(0x1, true, true), 0xC1010001);
-
-  EXPECT_EQ(CreateKeyEventLparam(0x05, false, false, 0, 1, 0), 0x20050000);
-};
+  EXPECT_EQ(CreateKeyEventLparam(0x1, true, true),
+            static_cast<LPARAM>(0xC1010001));
+  EXPECT_EQ(CreateKeyEventLparam(0x05, false, false, 0, true, false),
+            static_cast<LPARAM>(0x20050000));
+}
 
 }  // namespace testing
+}  // namespace windows_embedder
 }  // namespace flutter

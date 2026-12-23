@@ -6,17 +6,17 @@
 #define FLUTTER_SHELL_PLATFORM_WINDOWS_TESTING_MOCK_WINDOWS_PROC_TABLE_H_
 
 #include "flutter/fml/macros.h"
-#include "flutter/shell/platform/windows/windows_proc_table.h"
+#include "flutter/shell/platform/windows/platform/windows_proc_table.h"
 #include "gmock/gmock.h"
 
 namespace flutter {
+namespace windows_embedder {
 namespace testing {
 
-/// Mock for the |WindowsProcTable| base class.
 class MockWindowsProcTable : public WindowsProcTable {
  public:
   MockWindowsProcTable() = default;
-  virtual ~MockWindowsProcTable() = default;
+  ~MockWindowsProcTable() override = default;
 
   MOCK_METHOD(BOOL,
               GetPointerType,
@@ -44,6 +44,11 @@ class MockWindowsProcTable : public WindowsProcTable {
 
   MOCK_METHOD(HRESULT, DwmFlush, (), (const, override));
 
+  MOCK_METHOD(HRESULT,
+              DwmGetCompositionTimingInfo,
+              (HWND hwnd, DWM_TIMING_INFO* timing_info),
+              (const, override));
+
   MOCK_METHOD(HCURSOR,
               LoadCursor,
               (HINSTANCE instance, LPCWSTR cursor_name),
@@ -61,6 +66,8 @@ class MockWindowsProcTable : public WindowsProcTable {
               (HWND hwnd, UINT_PTR timer_id),
               (const, override));
 
+  MOCK_METHOD(BOOL, EnableNonClientDpiScaling, (HWND hwnd), (const, override));
+
   MOCK_METHOD(BOOL,
               EnumDisplaySettings,
               (LPCWSTR lpszDeviceName, DWORD iModeNum, DEVMODEW* lpDevMode),
@@ -77,13 +84,12 @@ class MockWindowsProcTable : public WindowsProcTable {
       (HDC hdc, LPCRECT lprcClip, MONITORENUMPROC lpfnEnum, LPARAM dwData),
       (const, override));
 
-  MOCK_METHOD(UINT, GetDpiForMonitor, (HMONITOR, UINT), ());
-
  private:
   FML_DISALLOW_COPY_AND_ASSIGN(MockWindowsProcTable);
 };
 
 }  // namespace testing
+}  // namespace windows_embedder
 }  // namespace flutter
 
 #endif  // FLUTTER_SHELL_PLATFORM_WINDOWS_TESTING_MOCK_WINDOWS_PROC_TABLE_H_

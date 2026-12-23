@@ -5,32 +5,33 @@
 #ifndef FLUTTER_SHELL_PLATFORM_WINDOWS_TESTING_VIEW_MODIFIER_H_
 #define FLUTTER_SHELL_PLATFORM_WINDOWS_TESTING_VIEW_MODIFIER_H_
 
+#include <memory>
+#include <utility>
+
 #include "flutter/fml/macros.h"
-#include "flutter/shell/platform/windows/egl/window_surface.h"
-#include "flutter/shell/platform/windows/flutter_windows_view.h"
+#include "flutter/shell/platform/windows/graphics/egl/window_surface.h"
+#include "flutter/shell/platform/windows/view/flutter_view.h"
 
 namespace flutter {
+namespace windows_embedder {
 
-// A test utility class providing the ability to access and alter various
-// private fields in a |FlutterWindowsView| instance.
+// Test utility providing access to private FlutterView internals for
+// deterministic unit testing.
 class ViewModifier {
  public:
-  explicit ViewModifier(FlutterWindowsView* view) : view_(view) {}
+  explicit ViewModifier(FlutterView* view) : view_(view) {}
 
-  // Override the EGL surface used by the view.
-  //
-  // Modifications are to the view, and will last for the lifetime of the
-  // view unless overwritten again.
   void SetSurface(std::unique_ptr<egl::WindowSurface> surface) {
-    view_->surface_ = std::move(surface);
+    view_->render_surface_->SetSurfaceForTesting(std::move(surface));
   }
 
  private:
-  FlutterWindowsView* view_;
+  FlutterView* view_;
 
   FML_DISALLOW_COPY_AND_ASSIGN(ViewModifier);
 };
 
+}  // namespace windows_embedder
 }  // namespace flutter
 
 #endif  // FLUTTER_SHELL_PLATFORM_WINDOWS_TESTING_VIEW_MODIFIER_H_

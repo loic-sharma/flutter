@@ -6,18 +6,20 @@
 #define FLUTTER_SHELL_PLATFORM_WINDOWS_TESTING_EGL_MOCK_WINDOW_SURFACE_H_
 
 #include "flutter/fml/macros.h"
-#include "flutter/shell/platform/windows/egl/window_surface.h"
+#include "flutter/shell/platform/windows/graphics/egl/window_surface.h"
 #include "gmock/gmock.h"
 
 namespace flutter {
+namespace windows_embedder {
 namespace testing {
 namespace egl {
 
 /// Mock for the |WindowSurface| base class.
-class MockWindowSurface : public flutter::egl::WindowSurface {
+class MockWindowSurface : public flutter::windows_embedder::egl::WindowSurface {
  public:
   MockWindowSurface()
       : WindowSurface(EGL_NO_DISPLAY, EGL_NO_CONTEXT, EGL_NO_SURFACE, 0, 0) {}
+  ~MockWindowSurface() override = default;
 
   MOCK_METHOD(bool, IsValid, (), (const, override));
   MOCK_METHOD(bool, Destroy, (), (override));
@@ -31,6 +33,7 @@ class MockWindowSurface : public flutter::egl::WindowSurface {
 
 }  // namespace egl
 }  // namespace testing
+}  // namespace windows_embedder
 }  // namespace flutter
 
 #endif  // FLUTTER_SHELL_PLATFORM_WINDOWS_TESTING_EGL_MOCK_WINDOW_SURFACE_H_

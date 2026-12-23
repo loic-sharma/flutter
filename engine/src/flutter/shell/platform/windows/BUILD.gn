@@ -4,6 +4,7 @@
 
 assert(is_win)
 
+import("//flutter/common/config.gni")
 import("//flutter/shell/platform/glfw/config.gni")
 import("//flutter/testing/testing.gni")
 
@@ -36,121 +37,154 @@ source_set("flutter_windows_headers") {
       [ "//flutter/shell/platform/common:relative_flutter_library_headers" ]
 }
 
+source_set("window_manager_ffi_headers") {
+  public = [ "window_manager_ffi.h" ]
+
+  public_deps = [
+    "//flutter/shell/platform/common:common_cpp_library_headers",
+    "//flutter/shell/platform/embedder:embedder_headers",
+  ]
+
+  configs +=
+      [ "//flutter/shell/platform/common:desktop_library_implementation" ]
+}
+
 source_set("flutter_windows_source") {
-  # Common Windows sources.
   sources = [
-    "accessibility_bridge_windows.cc",
-    "accessibility_bridge_windows.h",
-    "accessibility_plugin.cc",
-    "accessibility_plugin.h",
-    "compositor.h",
-    "compositor_opengl.cc",
-    "compositor_opengl.h",
-    "compositor_software.cc",
-    "compositor_software.h",
-    "cursor_handler.cc",
-    "cursor_handler.h",
-    "direct_manipulation.cc",
-    "direct_manipulation.h",
-    "display_manager.cc",
-    "display_manager.h",
-    "dpi_utils.cc",
-    "dpi_utils.h",
-    "egl/context.cc",
-    "egl/context.h",
-    "egl/egl.cc",
-    "egl/egl.h",
-    "egl/manager.cc",
-    "egl/manager.h",
-    "egl/proc_table.cc",
-    "egl/proc_table.h",
-    "egl/surface.cc",
-    "egl/surface.h",
-    "egl/window_surface.cc",
-    "egl/window_surface.h",
-    "event_watcher.cc",
-    "event_watcher.h",
-    "external_texture.h",
-    "external_texture_d3d.cc",
-    "external_texture_d3d.h",
-    "external_texture_pixelbuffer.cc",
-    "external_texture_pixelbuffer.h",
+    "accessibility/accessibility_bridge_windows.cc",
+    "accessibility/accessibility_bridge_windows.h",
+    "accessibility/accessibility_host.cc",
+    "accessibility/accessibility_host.h",
+    "accessibility/accessibility_plugin.cc",
+    "accessibility/accessibility_plugin.h",
+    "accessibility/platform_node_delegate_windows.cc",
+    "accessibility/platform_node_delegate_windows.h",
+    "api/api_handles.h",
+    "api/engine_api.cc",
+    "api/lifecycle_api.cc",
+    "api/messenger_api.cc",
+    "api/platform_view_api.cc",
+    "api/plugin_registrar_api.cc",
+    "api/texture_registrar_api.cc",
+    "api/utilities_api.cc",
+    "api/view_api.cc",
+    "api/window_manager_api.cc",
+    "core/embedder_bridge.cc",
+    "core/embedder_bridge.h",
+    "core/engine.cc",
+    "core/engine.h",
+    "core/platform_task_runner.cc",
+    "core/platform_task_runner.h",
+    "core/plugin_host.cc",
+    "core/plugin_host.h",
+    "core/project_bundle.cc",
+    "core/project_bundle.h",
+    "core/task_runner_window.cc",
+    "core/task_runner_window.h",
+    "core/view_registry.cc",
+    "core/view_registry.h",
+    "core/vsync_scheduler.cc",
+    "core/vsync_scheduler.h",
     "flutter_key_map.g.cc",
-    "flutter_platform_node_delegate_windows.cc",
-    "flutter_platform_node_delegate_windows.h",
-    "flutter_project_bundle.cc",
-    "flutter_project_bundle.h",
-    "flutter_window.cc",
-    "flutter_window.h",
-    "flutter_windows.cc",
-    "flutter_windows_engine.cc",
-    "flutter_windows_engine.h",
-    "flutter_windows_texture_registrar.cc",
-    "flutter_windows_texture_registrar.h",
-    "flutter_windows_view.cc",
-    "flutter_windows_view.h",
-    "flutter_windows_view_controller.cc",
-    "flutter_windows_view_controller.h",
-    "host_window.cc",
-    "host_window.h",
-    "host_window_dialog.cc",
-    "host_window_dialog.h",
-    "host_window_popup.cc",
-    "host_window_popup.h",
-    "host_window_regular.cc",
-    "host_window_regular.h",
-    "host_window_satellite.cc",
-    "host_window_satellite.h",
-    "host_window_sized.cc",
-    "host_window_sized.h",
-    "host_window_tooltip.cc",
-    "host_window_tooltip.h",
-    "keyboard_handler_base.h",
-    "keyboard_key_channel_handler.cc",
-    "keyboard_key_channel_handler.h",
-    "keyboard_key_embedder_handler.cc",
+    "graphics/compositor.h",
+    "graphics/compositor_opengl.cc",
+    "graphics/compositor_opengl.h",
+    "graphics/compositor_software.cc",
+    "graphics/compositor_software.h",
+    "graphics/egl/context.cc",
+    "graphics/egl/context.h",
+    "graphics/egl/egl.h",
+    "graphics/egl/manager.cc",
+    "graphics/egl/manager.h",
+    "graphics/egl/proc_table.cc",
+    "graphics/egl/proc_table.h",
+    "graphics/egl/surface.cc",
+    "graphics/egl/surface.h",
+    "graphics/egl/window_surface.cc",
+    "graphics/egl/window_surface.h",
+    "graphics/external_texture.h",
+    "graphics/external_texture_d3d.cc",
+    "graphics/external_texture_d3d.h",
+    "graphics/external_texture_pixelbuffer.cc",
+    "graphics/external_texture_pixelbuffer.h",
+    "graphics/render_surface.cc",
+    "graphics/render_surface.h",
+    "graphics/texture_registrar.cc",
+    "graphics/texture_registrar.h",
+    "input/direct_manipulation_controller.cc",
+    "input/direct_manipulation_controller.h",
+    "input/ime_controller.cc",
+    "input/ime_controller.h",
+    "input/keyboard_handler_base.h",
+    "input/keyboard_input_controller.cc",
+    "input/keyboard_input_controller.h",
+    "input/keyboard_key_channel_handler.cc",
+    "input/keyboard_key_channel_handler.h",
+    "input/keyboard_key_embedder_handler.cc",
+    "input/keyboard_key_embedder_handler.h",
+    "input/keyboard_key_handler.cc",
+    "input/keyboard_key_handler.h",
+    "input/keyboard_utils.cc",
+    "input/keyboard_utils.h",
+    "input/pointer_input_controller.cc",
+    "input/pointer_input_controller.h",
+    "input/text_input_plugin.cc",
+    "input/text_input_plugin.h",
     "keyboard_key_embedder_handler.h",
-    "keyboard_key_handler.cc",
-    "keyboard_key_handler.h",
-    "keyboard_manager.cc",
-    "keyboard_manager.h",
-    "keyboard_utils.cc",
-    "keyboard_utils.h",
-    "platform_handler.cc",
-    "platform_handler.h",
-    "platform_view_manager.cc",
-    "platform_view_manager.h",
-    "platform_view_plugin.cc",
-    "platform_view_plugin.h",
-    "rect_helper.h",
-    "sequential_id_generator.cc",
-    "sequential_id_generator.h",
-    "settings_plugin.cc",
-    "settings_plugin.h",
-    "system_utils.cc",
-    "system_utils.h",
-    "task_runner.cc",
-    "task_runner.h",
-    "task_runner_window.cc",
-    "task_runner_window.h",
-    "text_input_manager.cc",
-    "text_input_manager.h",
-    "text_input_plugin.cc",
-    "text_input_plugin.h",
-    "wchar_util.cc",
-    "wchar_util.h",
-    "window_binding_handler.h",
-    "window_binding_handler_delegate.h",
-    "window_manager.cc",
+    "platform/display_manager.cc",
+    "platform/display_manager.h",
+    "platform/dpi_utils.cc",
+    "platform/dpi_utils.h",
+    "platform/event_watcher.cc",
+    "platform/event_watcher.h",
+    "platform/rect_helper.h",
+    "platform/sequential_id_generator.cc",
+    "platform/sequential_id_generator.h",
+    "platform/system_utils.cc",
+    "platform/system_utils.h",
+    "platform/wchar_util.cc",
+    "platform/wchar_util.h",
+    "platform/windows_proc_table.cc",
+    "platform/windows_proc_table.h",
+    "platform/windowsx_shim.h",
+    "services/cursor_handler.cc",
+    "services/cursor_handler.h",
+    "services/lifecycle_manager.cc",
+    "services/lifecycle_manager.h",
+    "services/platform_handler.cc",
+    "services/platform_handler.h",
+    "services/platform_view_manager.cc",
+    "services/platform_view_manager.h",
+    "services/platform_view_plugin.cc",
+    "services/platform_view_plugin.h",
+    "services/settings_plugin.cc",
+    "services/settings_plugin.h",
+    "services/window_proc_delegate_manager.cc",
+    "services/window_proc_delegate_manager.h",
+    "view/flutter_view.cc",
+    "view/flutter_view.h",
+    "view/flutter_view_controller.cc",
+    "view/flutter_view_controller.h",
+    "view/resize_coordinator.cc",
+    "view/resize_coordinator.h",
+    "view/win32_window.cc",
+    "view/win32_window.h",
     "window_manager.h",
-    "window_proc_delegate_manager.cc",
-    "window_proc_delegate_manager.h",
-    "window_state.h",
-    "windows_lifecycle_manager.cc",
-    "windows_lifecycle_manager.h",
-    "windows_proc_table.cc",
-    "windows_proc_table.h",
-    "windowsx_shim.h",
+    "window_manager_ffi.h",
+    "windowing/host_window.cc",
+    "windowing/host_window.h",
+    "windowing/policies/fullscreen_policy.cc",
+    "windowing/policies/fullscreen_policy.h",
+    "windowing/policies/modal_policy.cc",
+    "windowing/policies/modal_policy.h",
+    "windowing/policies/positioning_policy.cc",
+    "windowing/policies/positioning_policy.h",
+    "windowing/policies/sizing_policy.cc",
+    "windowing/policies/sizing_policy.h",
+    "windowing/policies/window_chrome_policy.cc",
+    "windowing/policies/window_chrome_policy.h",
+    "windowing/window_manager.cc",
+    "windowing/window_manager.h",
   ]
 
   libs = [
@@ -178,6 +212,8 @@ source_set("flutter_windows_source") {
 
   deps = [
     ":flutter_windows_headers",
+    ":window_manager_ffi_headers",
+    "$dart_src/runtime:dart_api",
     "//flutter/fml",
     "//flutter/impeller/renderer/backend/gles",
     "//flutter/shell/geometry",
@@ -218,37 +254,144 @@ test_fixtures("flutter_windows_fixtures") {
   fixtures = []
 }
 
+source_set("windows_test_harness") {
+  testonly = true
+
+  public = [
+    "testing/windows_test.h",
+    "testing/windows_test_config_builder.h",
+    "testing/windows_test_context.h",
+    "testing/wm_builders.h",
+  ]
+
+  sources = [
+    "testing/windows_test.cc",
+    "testing/windows_test_config_builder.cc",
+    "testing/windows_test_context.cc",
+    "testing/wm_builders.cc",
+  ]
+
+  configs +=
+      [ "//flutter/shell/platform/common:desktop_library_implementation" ]
+
+  public_configs = [ "//flutter:config" ]
+
+  public_deps = [
+    ":flutter_windows_headers",
+    "//flutter/fml",
+    "//flutter/testing",
+    "//flutter/testing:dart",
+  ]
+
+  deps = [
+    ":flutter_windows_fixtures",
+    ":flutter_windows_source",
+  ]
+}
+
+template("windows_conformance_suite") {
+  source_set(target_name) {
+    testonly = true
+
+    sources = invoker.sources
+
+    configs +=
+        [ "//flutter/shell/platform/common:desktop_library_implementation" ]
+
+    public_configs = [ "//flutter:config" ]
+
+    deps = [
+      ":flutter_windows_headers",
+      ":window_manager_ffi_headers",
+      ":windows_test_harness",
+      "//flutter/fml",
+      "//flutter/shell/platform/common:common_cpp",
+      "//flutter/shell/platform/common/client_wrapper",
+      "//flutter/shell/platform/embedder:embedder_as_internal_library",
+      "//flutter/shell/platform/embedder:embedder_test_utils",
+      "//flutter/testing",
+      "//flutter/testing:dart",
+      "//flutter/third_party/rapidjson",
+      "//flutter/third_party/tonic",
+    ]
+  }
+}
+
+windows_conformance_suite("conformance_abi") {
+  sources = [ "conformance/abi_contract_unittests.cc" ]
+}
+
+windows_conformance_suite("conformance_phase1") {
+  sources = [ "conformance/conformance_phase1_unittests.cc" ]
+}
+
+windows_conformance_suite("conformance_phase2") {
+  sources = [ "conformance/conformance_phase2_unittests.cc" ]
+}
+
+windows_conformance_suite("conformance_phase3") {
+  sources = [ "conformance/conformance_phase3_unittests.cc" ]
+}
+
+windows_conformance_suite("conformance_phase4") {
+  sources = [ "conformance/conformance_phase4_unittests.cc" ]
+}
+
+windows_conformance_suite("conformance_phase5") {
+  sources = [ "conformance/conformance_phase5_unittests.cc" ]
+}
+
+windows_conformance_suite("conformance_phase6") {
+  sources = [ "conformance/conformance_phase6_unittests.cc" ]
+}
+
+group("conformance_all") {
+  testonly = true
+
+  deps = [
+    ":conformance_abi",
+    ":conformance_phase1",
+    ":conformance_phase2",
+    ":conformance_phase3",
+    ":conformance_phase4",
+    ":conformance_phase5",
+    ":conformance_phase6",
+  ]
+}
+
 executable("flutter_windows_unittests") {
   testonly = true
 
-  # Common Windows test sources.
   sources = [
-    "accessibility_bridge_windows_unittests.cc",
-    "accessibility_plugin_unittests.cc",
-    "compositor_opengl_angle_unittests.cc",
-    "compositor_opengl_unittests.cc",
-    "compositor_software_unittests.cc",
-    "cursor_handler_unittests.cc",
-    "direct_manipulation_unittests.cc",
-    "display_manager_unittests.cc",
-    "dpi_utils_unittests.cc",
-    "egl/manager_unittests.cc",
-    "flutter_project_bundle_unittests.cc",
-    "flutter_window_unittests.cc",
-    "flutter_windows_engine_unittests.cc",
-    "flutter_windows_texture_registrar_unittests.cc",
-    "flutter_windows_unittests.cc",
-    "flutter_windows_view_unittests.cc",
-    "keyboard_key_channel_handler_unittests.cc",
-    "keyboard_key_embedder_handler_unittests.cc",
-    "keyboard_key_handler_unittests.cc",
-    "keyboard_unittests.cc",
-    "keyboard_utils_unittests.cc",
-    "platform_handler_unittests.cc",
-    "sequential_id_generator_unittests.cc",
-    "settings_plugin_unittests.cc",
-    "system_utils_unittests.cc",
-    "task_runner_unittests.cc",
+    "accessibility/accessibility_bridge_windows_unittests.cc",
+    "accessibility/accessibility_plugin_unittests.cc",
+    "core/engine_unittests.cc",
+    "core/platform_task_runner_unittests.cc",
+    "core/project_bundle_unittests.cc",
+    "graphics/compositor_opengl_angle_unittests.cc",
+    "graphics/compositor_opengl_unittests.cc",
+    "graphics/compositor_software_unittests.cc",
+    "graphics/egl/manager_unittests.cc",
+    "graphics/texture_registrar_unittests.cc",
+    "input/direct_manipulation_controller_unittests.cc",
+    "input/ime_controller_unittests.cc",
+    "input/keyboard_key_channel_handler_unittests.cc",
+    "input/keyboard_key_embedder_handler_unittests.cc",
+    "input/keyboard_key_handler_unittests.cc",
+    "input/keyboard_unittests.cc",
+    "input/keyboard_utils_unittests.cc",
+    "input/pointer_input_controller_unittests.cc",
+    "input/text_input_plugin_unittest.cc",
+    "platform/display_manager_unittests.cc",
+    "platform/dpi_utils_unittests.cc",
+    "platform/sequential_id_generator_unittests.cc",
+    "platform/system_utils_unittests.cc",
+    "services/cursor_handler_unittests.cc",
+    "services/lifecycle_manager_unittests.cc",
+    "services/platform_handler_unittests.cc",
+    "services/platform_view_plugin_unittests.cc",
+    "services/settings_plugin_unittests.cc",
+    "services/window_proc_delegate_manager_unittests.cc",
     "testing/egl/mock_context.h",
     "testing/egl/mock_manager.h",
     "testing/egl/mock_proc_table.h",
@@ -258,42 +401,38 @@ executable("flutter_windows_unittests") {
     "testing/flutter_windows_engine_builder.h",
     "testing/mock_direct_manipulation.h",
     "testing/mock_platform_view_manager.h",
-    "testing/mock_text_input_manager.cc",
     "testing/mock_text_input_manager.h",
-    "testing/mock_window.cc",
     "testing/mock_window.h",
-    "testing/mock_window_binding_handler.cc",
-    "testing/mock_window_binding_handler.h",
     "testing/mock_windows_proc_table.h",
     "testing/test_keyboard.cc",
     "testing/test_keyboard.h",
     "testing/test_keyboard_unittests.cc",
     "testing/view_modifier.h",
-    "testing/windows_test.cc",
-    "testing/windows_test.h",
-    "testing/windows_test_config_builder.cc",
-    "testing/windows_test_config_builder.h",
-    "testing/windows_test_context.cc",
-    "testing/windows_test_context.h",
-    "testing/wm_builders.cc",
-    "testing/wm_builders.h",
-    "text_input_plugin_unittest.cc",
-    "window_manager_unittests.cc",
-    "window_proc_delegate_manager_unittests.cc",
-    "window_unittests.cc",
-    "windows_lifecycle_manager_unittests.cc",
+    "view/flutter_view_unittests.cc",
+    "view/resize_coordinator_unittests.cc",
+    "view/win32_window_unittests.cc",
+    "windowing/host_window_unittests.cc",
+    "windowing/window_manager_unittests.cc",
   ]
 
-  configs +=
-      [ "//flutter/shell/platform/common:desktop_library_implementation" ]
+  configs += [
+    "//flutter/shell/platform/common:desktop_library_implementation",
+    "//flutter/third_party/angle:gl_prototypes",
+  ]
+
+  defines = [ "_USE_MATH_DEFINES" ]
 
   public_configs = [ "//flutter:config" ]
 
   deps = [
+    ":conformance_all",
     ":flutter_windows_fixtures",
     ":flutter_windows_headers",
     ":flutter_windows_source",
+    ":window_manager_ffi_headers",
+    ":windows_test_harness",
     "//flutter/impeller/renderer/backend/gles",
+    "//flutter/shell/geometry",
     "//flutter/shell/platform/common:common_cpp",
     "//flutter/shell/platform/common/client_wrapper",
     "//flutter/shell/platform/embedder:embedder_as_internal_library",

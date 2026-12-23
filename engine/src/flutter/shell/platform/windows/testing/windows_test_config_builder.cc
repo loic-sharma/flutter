@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "flutter/fml/logging.h"
-#include "flutter/shell/platform/windows/flutter_windows_engine.h"
+#include "flutter/shell/platform/windows/core/engine.h"
 #include "flutter/shell/platform/windows/public/flutter_windows.h"
 #include "flutter/shell/platform/windows/testing/windows_test_context.h"
 
@@ -39,8 +39,7 @@ void WindowsConfigBuilder::AddDartEntrypointArgument(std::string_view arg) {
   if (arg.empty()) {
     return;
   }
-
-  dart_entrypoint_arguments_.emplace_back(std::move(arg));
+  dart_entrypoint_arguments_.emplace_back(arg);
 }
 
 void WindowsConfigBuilder::SetGpuPreference(
@@ -58,22 +57,20 @@ FlutterDesktopEngineProperties WindowsConfigBuilder::GetEngineProperties()
   FlutterDesktopEngineProperties engine_properties = {};
   engine_properties.assets_path = context_.GetAssetsPath().c_str();
   engine_properties.icu_data_path = context_.GetIcuDataPath().c_str();
-
-  // Set Dart entrypoint.
   engine_properties.dart_entrypoint = dart_entrypoint_.c_str();
 
-  // Set Dart entrypoint argc, argv.
-  std::vector<const char*> dart_args;
+  // Retained in a thread-local vector only until caller consumes properties
+  // synchronously inside InitializeEngine() / FlutterDesktopEngineCreate().
+  static thread_local std::vector<const char*> dart_args;
+  dart_args.clear();
   dart_args.reserve(dart_entrypoint_arguments_.size());
   for (const auto& arg : dart_entrypoint_arguments_) {
     dart_args.push_back(arg.c_str());
   }
   if (!dart_args.empty()) {
     engine_properties.dart_entrypoint_argv = dart_args.data();
-    engine_properties.dart_entrypoint_argc = dart_args.size();
+    engine_properties.dart_entrypoint_argc = static_cast<int>(dart_args.size());
   } else {
-    // Clear this out in case this is not the first engine launch from the
-    // embedder config builder.
     engine_properties.dart_entrypoint_argv = nullptr;
     engine_properties.dart_entrypoint_argc = 0;
   }
@@ -98,13 +95,12 @@ EnginePtr WindowsConfigBuilder::RunHeadless() const {
     return {};
   }
 
-  // Register native functions.
-  FlutterWindowsEngine* windows_engine =
-      reinterpret_cast<FlutterWindowsEngine*>(engine.get());
+  auto* windows_engine =
+      reinterpret_cast<flutter::windows_embedder::Engine*>(engine.get());
   windows_engine->SetRootIsolateCreateCallback(
       context_.GetRootIsolateCallback());
 
-  if (!FlutterDesktopEngineRun(engine.get(), /* entry_point */ nullptr)) {
+  if (!FlutterDesktopEngineRun(engine.get(), /*entry_point=*/nullptr)) {
     return {};
   }
 
@@ -119,18 +115,16 @@ ViewControllerPtr WindowsConfigBuilder::Run() const {
     return {};
   }
 
-  // Register native functions.
-  FlutterWindowsEngine* windows_engine =
-      reinterpret_cast<FlutterWindowsEngine*>(engine.get());
+  auto* windows_engine =
+      reinterpret_cast<flutter::windows_embedder::Engine*>(engine.get());
   windows_engine->SetRootIsolateCreateCallback(
       context_.GetRootIsolateCallback());
 
-  int width = 600;
-  int height = 400;
+  constexpr int kWidth = 600;
+  constexpr int kHeight = 400;
 
-  // Create a view controller that owns the engine.
   ViewControllerPtr controller{
-      FlutterDesktopViewControllerCreate(width, height, engine.release())};
+      FlutterDesktopViewControllerCreate(kWidth, kHeight, engine.release())};
   if (!controller) {
     return {};
   }

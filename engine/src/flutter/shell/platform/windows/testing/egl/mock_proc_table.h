@@ -6,35 +6,36 @@
 #define FLUTTER_SHELL_PLATFORM_WINDOWS_TESTING_EGL_MOCK_PROC_TABLE_H_
 
 #include "flutter/fml/macros.h"
-#include "flutter/shell/platform/windows/egl/proc_table.h"
+#include "flutter/shell/platform/windows/graphics/egl/proc_table.h"
 #include "gmock/gmock.h"
 
 namespace flutter {
+namespace windows_embedder {
 namespace testing {
 namespace egl {
 
 /// Mock for the |ProcTable| base class.
-class MockProcTable : public ::flutter::egl::ProcTable {
+class MockProcTable : public flutter::windows_embedder::egl::ProcTable {
  public:
   MockProcTable() = default;
-  virtual ~MockProcTable() = default;
+  ~MockProcTable() override = default;
 
   MOCK_METHOD(void,
               GenTextures,
               (GLsizei n, GLuint* textures),
-              (const override));
+              (const, override));
   MOCK_METHOD(void,
               DeleteTextures,
               (GLsizei n, const GLuint* textures),
-              (const override));
+              (const, override));
   MOCK_METHOD(void,
               BindTexture,
               (GLenum target, GLuint texture),
-              (const override));
+              (const, override));
   MOCK_METHOD(void,
               TexParameteri,
               (GLenum target, GLenum pname, GLint param),
-              (const override));
+              (const, override));
   MOCK_METHOD(void,
               TexImage2D,
               (GLenum target,
@@ -46,7 +47,7 @@ class MockProcTable : public ::flutter::egl::ProcTable {
                GLenum format,
                GLenum type,
                const void* data),
-              (const override));
+              (const, override));
 
  private:
   FML_DISALLOW_COPY_AND_ASSIGN(MockProcTable);
@@ -54,6 +55,7 @@ class MockProcTable : public ::flutter::egl::ProcTable {
 
 }  // namespace egl
 }  // namespace testing
+}  // namespace windows_embedder
 }  // namespace flutter
 
 #endif  // FLUTTER_SHELL_PLATFORM_WINDOWS_TESTING_EGL_MOCK_PROC_TABLE_H_

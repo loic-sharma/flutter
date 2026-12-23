@@ -6,32 +6,28 @@
 
 #include <rapidjson/document.h>
 
+#include <cstring>
+#include <utility>
+#include <vector>
+
 #include "flutter/fml/logging.h"
 #include "flutter/shell/platform/common/json_message_codec.h"
 #include "flutter/shell/platform/embedder/test_utils/proc_table_replacement.h"
 
 namespace flutter {
+namespace windows_embedder {
 namespace testing {
 
-char* clone_string(const char* string) {
-  if (string == nullptr) {
-    return nullptr;
-  }
-  size_t len = strlen(string);
-  char* result = new char[len + 1];
-  strcpy(result, string);
-  return result;
-}
-
 namespace {
-std::string _print_character(const char* s) {
+
+std::string PrintCharacter(const char* s) {
   if (s == nullptr) {
     return "nullptr";
   }
   return std::string("\"") + s + "\"";
 }
 
-std::unique_ptr<std::vector<uint8_t>> _keyHandlingResponse(bool handled) {
+std::unique_ptr<std::vector<uint8_t>> KeyHandlingResponse(bool handled) {
   rapidjson::Document document;
   auto& allocator = document.GetAllocator();
   document.SetObject();
@@ -39,7 +35,7 @@ std::unique_ptr<std::vector<uint8_t>> _keyHandlingResponse(bool handled) {
   return flutter::JsonMessageCodec::GetInstance().EncodeMessage(document);
 }
 
-static std::string ordinal(int num) {
+std::string Ordinal(size_t num) {
   switch (num) {
     case 1:
       return "st";
@@ -51,7 +47,20 @@ static std::string ordinal(int num) {
       return "th";
   }
 }
+
+std::shared_ptr<MockKeyResponseController> g_stored_response_controller;
+
 }  // namespace
+
+char* clone_string(const char* string) {
+  if (string == nullptr) {
+    return nullptr;
+  }
+  const size_t len = std::strlen(string);
+  char* result = new char[len + 1];
+  std::memcpy(result, string, len + 1);
+  return result;
+}
 
 #define _RETURN_IF_NOT_EQUALS(val1, val2)                                     \
   if ((val1) != (val2)) {                                                     \
@@ -60,8 +69,8 @@ static std::string ordinal(int num) {
            << "\n  Actual: \n    " << val1;                                   \
   }
 
-::testing::AssertionResult _EventEquals(const char* expr_event,
-                                        const char* expr_expected,
+::testing::AssertionResult _EventEquals(const char* /*expr_event*/,
+                                        const char* /*expr_expected*/,
                                         const FlutterKeyEvent& event,
                                         const FlutterKeyEvent& expected) {
   _RETURN_IF_NOT_EQUALS(event.struct_size, sizeof(FlutterKeyEvent));
@@ -69,11 +78,12 @@ static std::string ordinal(int num) {
   _RETURN_IF_NOT_EQUALS(event.physical, expected.physical);
   _RETURN_IF_NOT_EQUALS(event.logical, expected.logical);
   if ((event.character == nullptr) != (expected.character == nullptr) ||
-      strcmp(event.character, expected.character) != 0) {
+      (event.character != nullptr &&
+       std::strcmp(event.character, expected.character) != 0)) {
     return ::testing::AssertionFailure()
            << "Expected equality of these values:\n  expected.character\n    "
-           << _print_character(expected.character) << "\n  Actual: \n    "
-           << _print_character(event.character);
+           << PrintCharacter(expected.character) << "\n  Actual: \n    "
+           << PrintCharacter(event.character);
   }
   _RETURN_IF_NOT_EQUALS(event.synthesized, expected.synthesized);
   return ::testing::AssertionSuccess();
@@ -90,54 +100,51 @@ LPARAM CreateKeyEventLparam(USHORT scancode,
           (LPARAM(scancode) << 16) | LPARAM(repeat_count));
 }
 
-static std::shared_ptr<MockKeyResponseController> stored_response_controller;
-
-// Set EngineModifier, listen to event messages that go through the channel and
-// the embedder API, while disabling other methods so that the engine can be
-// run headlessly.
-//
-// The |channel_handler| and |embedder_handler| should return a boolean
-// indicating whether the framework decides to handle the event.
 void MockEmbedderApiForKeyboard(
     EngineModifier& modifier,
     std::shared_ptr<MockKeyResponseController> response_controller) {
-  stored_response_controller = response_controller;
-  // This mock handles channel messages.
-  modifier.embedder_api()
-      .SendPlatformMessage = [](FLUTTER_API_SYMBOL(FlutterEngine) engine,
-                                const FlutterPlatformMessage* message) {
-    if (std::string(message->channel) == std::string("flutter/settings")) {
-      return kSuccess;
-    }
-    if (std::string(message->channel) == std::string("flutter/keyevent")) {
-      stored_response_controller->HandleChannelMessage([message](bool handled) {
-        auto response = _keyHandlingResponse(handled);
-        auto response_handle = message->response_handle;
-        if (response_handle->callback != nullptr) {
-          response_handle->callback(response->data(), response->size(),
-                                    response_handle->user_data);
-        }
-      });
-      return kSuccess;
-    }
-    if (std::string(message->channel) == std::string("flutter/textinput")) {
-      std::unique_ptr<rapidjson::Document> document =
-          flutter::JsonMessageCodec::GetInstance().DecodeMessage(
-              message->message, message->message_size);
-      if (document == nullptr) {
-        return kInvalidArguments;
-      }
-      stored_response_controller->HandleTextInputMessage(std::move(document));
-      return kSuccess;
-    }
-    return kSuccess;
-  };
+  g_stored_response_controller = std::move(response_controller);
 
-  // This mock handles key events sent through the embedder API.
+  modifier.embedder_api().RunsAOTCompiledDartCode = []() { return false; };
+
+  modifier.embedder_api().SendPlatformMessage =
+      [](FLUTTER_API_SYMBOL(FlutterEngine) /*engine*/,
+         const FlutterPlatformMessage* message) {
+        if (std::string(message->channel) == "flutter/settings") {
+          return kSuccess;
+        }
+        if (std::string(message->channel) == "flutter/keyevent") {
+          g_stored_response_controller->HandleChannelMessage(
+              [message](bool handled) {
+                auto response = KeyHandlingResponse(handled);
+                auto* response_handle = message->response_handle;
+                if (response_handle != nullptr &&
+                    response_handle->callback != nullptr) {
+                  response_handle->callback(response->data(), response->size(),
+                                            response_handle->user_data);
+                }
+              });
+          return kSuccess;
+        }
+        if (std::string(message->channel) == "flutter/textinput") {
+          std::unique_ptr<rapidjson::Document> document =
+              flutter::JsonMessageCodec::GetInstance().DecodeMessage(
+                  message->message, message->message_size);
+          if (document == nullptr) {
+            return kInvalidArguments;
+          }
+          g_stored_response_controller->HandleTextInputMessage(
+              std::move(document));
+          return kSuccess;
+        }
+        return kSuccess;
+      };
+
   modifier.embedder_api().SendKeyEvent =
-      [](FLUTTER_API_SYMBOL(FlutterEngine) engine, const FlutterKeyEvent* event,
-         FlutterKeyEventCallback callback, void* user_data) {
-        stored_response_controller->HandleEmbedderMessage(
+      [](FLUTTER_API_SYMBOL(FlutterEngine) /*engine*/,
+         const FlutterKeyEvent* event, FlutterKeyEventCallback callback,
+         void* user_data) {
+        g_stored_response_controller->HandleEmbedderMessage(
             event, [callback, user_data](bool handled) {
               if (callback != nullptr) {
                 callback(handled, user_data);
@@ -146,10 +153,10 @@ void MockEmbedderApiForKeyboard(
         return kSuccess;
       };
 
-  // The following mocks enable channel mocking.
   modifier.embedder_api().PlatformMessageCreateResponseHandle =
-      [](auto engine, auto data_callback, auto user_data, auto response_out) {
-        auto response_handle = new FlutterPlatformMessageResponseHandle();
+      [](auto /*engine*/, auto data_callback, auto user_data,
+         auto response_out) {
+        auto* response_handle = new FlutterPlatformMessageResponseHandle();
         response_handle->user_data = user_data;
         response_handle->callback = data_callback;
         *response_out = response_handle;
@@ -157,87 +164,83 @@ void MockEmbedderApiForKeyboard(
       };
 
   modifier.embedder_api().PlatformMessageReleaseResponseHandle =
-      [](FLUTTER_API_SYMBOL(FlutterEngine) engine,
+      [](FLUTTER_API_SYMBOL(FlutterEngine) /*engine*/,
          FlutterPlatformMessageResponseHandle* response) {
         delete response;
         return kSuccess;
       };
 
-  // The following mock disables responses for method channels sent from the
-  // embedding to the framework. (No code uses the response yet.)
   modifier.embedder_api().SendPlatformMessageResponse =
-      [](FLUTTER_API_SYMBOL(FlutterEngine) engine,
-         const FlutterPlatformMessageResponseHandle* handle,
-         const uint8_t* data, size_t data_length) { return kSuccess; };
-
-  // The following mocks allows RunWithEntrypoint to be run, which creates a
-  // non-empty FlutterEngine and enables SendKeyEvent.
+      [](FLUTTER_API_SYMBOL(FlutterEngine) /*engine*/,
+         const FlutterPlatformMessageResponseHandle* /*handle*/,
+         const uint8_t* /*data*/, size_t /*data_length*/) { return kSuccess; };
 
   modifier.embedder_api().Run =
-      [](size_t version, const FlutterRendererConfig* config,
-         const FlutterProjectArgs* args, void* user_data,
+      [](size_t /*version*/, const FlutterRendererConfig* /*config*/,
+         const FlutterProjectArgs* /*args*/, void* /*user_data*/,
          FLUTTER_API_SYMBOL(FlutterEngine)* engine_out) {
         *engine_out = reinterpret_cast<FLUTTER_API_SYMBOL(FlutterEngine)>(1);
+        return kSuccess;
+      };
 
-        return kSuccess;
-      };
-  // Any time the associated EmbedderEngine will be mocked, such as here,
-  // the Update accessibility features must not attempt to actually push the
-  // update
   modifier.embedder_api().UpdateAccessibilityFeatures =
-      [](FLUTTER_API_SYMBOL(FlutterEngine) engine,
-         FlutterAccessibilityFeature flags) { return kSuccess; };
+      [](FLUTTER_API_SYMBOL(FlutterEngine) /*engine*/,
+         FlutterAccessibilityFeature /*flags*/) { return kSuccess; };
+
   modifier.embedder_api().UpdateLocales =
-      [](auto engine, const FlutterLocale** locales, size_t locales_count) {
-        return kSuccess;
-      };
+      [](auto /*engine*/, const FlutterLocale** /*locales*/,
+         size_t /*locales_count*/) { return kSuccess; };
+
   modifier.embedder_api().SendWindowMetricsEvent =
-      [](auto engine, const FlutterWindowMetricsEvent* event) {
+      [](auto /*engine*/, const FlutterWindowMetricsEvent* /*event*/) {
         return kSuccess;
       };
-  modifier.embedder_api().Shutdown = [](auto engine) { return kSuccess; };
+
+  modifier.embedder_api().Shutdown = [](auto /*engine*/) { return kSuccess; };
+
   modifier.embedder_api().NotifyDisplayUpdate =
-      [](auto engine, const FlutterEngineDisplaysUpdateType update_type,
-         const FlutterEngineDisplay* embedder_displays,
-         size_t display_count) { return kSuccess; };
+      [](auto /*engine*/, const FlutterEngineDisplaysUpdateType /*update_type*/,
+         const FlutterEngineDisplay* /*embedder_displays*/,
+         size_t /*display_count*/) { return kSuccess; };
 }
 
-void MockMessageQueue::PushBack(const Win32Message* message) {
-  _pending_messages.push_back(*message);
+void MockMessageQueue::PushBack(const flutter::testing::Win32Message* message) {
+  pending_messages_.push_back(*message);
 }
 
 LRESULT MockMessageQueue::DispatchFront() {
-  FML_DCHECK(!_pending_messages.empty())
+  FML_DCHECK(!pending_messages_.empty())
       << "Called DispatchFront while pending message queue is empty";
-  Win32Message message = _pending_messages.front();
-  _pending_messages.pop_front();
-  _sent_messages.push_back(message);
+  flutter::testing::Win32Message message = pending_messages_.front();
+  pending_messages_.pop_front();
+  sent_messages_.push_back(message);
   LRESULT result =
       Win32SendMessage(message.message, message.wParam, message.lParam);
-  if (message.expected_result != kWmResultDontCheck) {
+  if (message.expected_result != flutter::testing::kWmResultDontCheck) {
     EXPECT_EQ(result, message.expected_result)
-        << "  This is the " << _sent_messages.size()
-        << ordinal(_sent_messages.size()) << " event, with\n    " << std::hex
+        << "  This is the " << sent_messages_.size()
+        << Ordinal(sent_messages_.size()) << " event, with\n    " << std::hex
         << "Message 0x" << message.message << " LParam 0x" << message.lParam
         << " WParam 0x" << message.wParam;
   }
   return result;
 }
 
-BOOL MockMessageQueue::Win32PeekMessage(LPMSG lpMsg,
-                                        UINT wMsgFilterMin,
-                                        UINT wMsgFilterMax,
-                                        UINT wRemoveMsg) {
-  for (auto iter = _pending_messages.begin(); iter != _pending_messages.end();
+BOOL MockMessageQueue::Win32PeekMessage(LPMSG lp_msg,
+                                        UINT w_msg_filter_min,
+                                        UINT w_msg_filter_max,
+                                        UINT w_remove_msg) {
+  for (auto iter = pending_messages_.begin(); iter != pending_messages_.end();
        ++iter) {
-    if (iter->message >= wMsgFilterMin && iter->message <= wMsgFilterMax) {
-      *lpMsg = MSG{
+    if (iter->message >= w_msg_filter_min &&
+        iter->message <= w_msg_filter_max) {
+      *lp_msg = MSG{
           .message = iter->message,
           .wParam = iter->wParam,
           .lParam = iter->lParam,
       };
-      if ((wRemoveMsg & PM_REMOVE) == PM_REMOVE) {
-        _pending_messages.erase(iter);
+      if ((w_remove_msg & PM_REMOVE) == PM_REMOVE) {
+        pending_messages_.erase(iter);
       }
       return TRUE;
     }
@@ -246,4 +249,5 @@ BOOL MockMessageQueue::Win32PeekMessage(LPMSG lpMsg,
 }
 
 }  // namespace testing
+}  // namespace windows_embedder
 }  // namespace flutter
