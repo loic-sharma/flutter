@@ -2,11 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <atomic>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
 
+#include "flutter/fml/log_settings.h"
 #include "flutter/fml/logging.h"
 #include "flutter/fml/macros.h"
 #include "flutter/shell/platform/embedder/embedder.h"
@@ -1854,10 +1857,45 @@ TEST_F(FlutterWindowsEngineTest, AddViewFailureDoesNotHang) {
   auto second_window = std::make_unique<NiceMock<MockWindowBindingHandler>>();
 
   EXPECT_DEBUG_DEATH(
-      engine->CreateView(std::move(second_window),
-                         /*is_sized_to_content=*/false, BoxConstraints(),
-                         /*allow_implicit_view=*/false),
+      {
+        auto second_view =
+            engine->CreateView(std::move(second_window),
+                               /*is_sized_to_content=*/false, BoxConstraints(),
+                               /*allow_implicit_view=*/false);
+        EXPECT_EQ(second_view, nullptr);
+      },
       "FlutterEngineAddView returned an unexpected result");
+  EXPECT_EQ(engine->view(1), nullptr);
+}
+
+TEST_F(FlutterWindowsEngineTest, CreateViewAddViewRejectedCleansUpViews) {
+  FlutterWindowsEngineBuilder builder{GetContext()};
+  auto engine = builder.Build();
+
+  EngineModifier modifier{engine.get()};
+  modifier.embedder_api().RunsAOTCompiledDartCode = []() { return false; };
+  modifier.embedder_api().AddView =
+      MOCK_ENGINE_PROC(AddView, ([](FLUTTER_API_SYMBOL(FlutterEngine) engine,
+                                    const FlutterAddViewInfo* info) {
+                         FlutterAddViewResult result = {};
+                         result.struct_size = sizeof(FlutterAddViewResult);
+                         result.added = false;
+                         result.user_data = info->user_data;
+                         info->add_view_callback(&result);
+                         return kSuccess;
+                       }));
+
+  ASSERT_TRUE(engine->Run());
+  modifier.SetNextViewId(kImplicitViewId + 1);
+
+  auto window = std::make_unique<NiceMock<MockWindowBindingHandler>>();
+  std::unique_ptr<FlutterWindowsView> view =
+      engine->CreateView(std::move(window),
+                         /*is_sized_to_content=*/false, BoxConstraints(),
+                         /*allow_implicit_view=*/false);
+
+  EXPECT_EQ(view, nullptr);
+  EXPECT_EQ(engine->view(kImplicitViewId + 1), nullptr);
 }
 
 TEST_F(FlutterWindowsEngineTest, RemoveViewFailureDoesNotHang) {
@@ -1991,8 +2029,161 @@ TEST_F(FlutterWindowsEngineTest, UpdateSemanticsMultiView) {
   EXPECT_NE(tree2->GetFromId(view2->view_id() + 1), nullptr);
 }
 
+TEST_F(FlutterWindowsEngineTest, SendPlatformMessageWithReplyAndNullUserData) {
+  FlutterWindowsEngineBuilder builder{GetContext()};
+  std::unique_ptr<FlutterWindowsEngine> engine = builder.Build();
+  EngineModifier modifier(engine.get());
+
+  const char* channel = "test";
+  const std::vector<uint8_t> test_message = {1, 2, 3, 4};
+  auto* dummy_response_handle =
+      reinterpret_cast<FlutterPlatformMessageResponseHandle*>(7);
+  const FlutterDesktopBinaryReply reply_handler = [](auto... args) {};
+
+  bool create_response_handle_called = false;
+  modifier.embedder_api().PlatformMessageCreateResponseHandle =
+      MOCK_ENGINE_PROC(
+          PlatformMessageCreateResponseHandle,
+          ([&create_response_handle_called, &reply_handler,
+            dummy_response_handle](auto engine, auto reply, auto user_data,
+                                   auto response_handle) {
+            create_response_handle_called = true;
+            EXPECT_EQ(reply, reply_handler);
+            EXPECT_EQ(user_data, nullptr);
+            EXPECT_NE(response_handle, nullptr);
+            *response_handle = dummy_response_handle;
+            return kSuccess;
+          }));
+  bool release_response_handle_called = false;
+  modifier.embedder_api().PlatformMessageReleaseResponseHandle =
+      MOCK_ENGINE_PROC(
+          PlatformMessageReleaseResponseHandle,
+          ([&release_response_handle_called, dummy_response_handle](
+               auto engine, auto response_handle) {
+            release_response_handle_called = true;
+            EXPECT_EQ(response_handle, dummy_response_handle);
+            return kSuccess;
+          }));
+  bool send_message_called = false;
+  modifier.embedder_api().SendPlatformMessage = MOCK_ENGINE_PROC(
+      SendPlatformMessage, ([&send_message_called, dummy_response_handle](
+                                auto engine, auto message) {
+        send_message_called = true;
+        EXPECT_EQ(message->response_handle, dummy_response_handle);
+        return kSuccess;
+      }));
+
+  EXPECT_TRUE(engine->SendPlatformMessage(channel, test_message.data(),
+                                          test_message.size(), reply_handler,
+                                          nullptr));
+  EXPECT_TRUE(create_response_handle_called);
+  EXPECT_TRUE(release_response_handle_called);
+  EXPECT_TRUE(send_message_called);
+}
+
+TEST_F(FlutterWindowsEngineTest, SetNextFrameCallbackInvokedTwiceDoesNotCrash) {
+  FlutterWindowsEngineBuilder builder{GetContext()};
+  std::unique_ptr<FlutterWindowsEngine> engine = builder.Build();
+  EngineModifier modifier(engine.get());
+
+  VoidCallback captured_callback = nullptr;
+  void* captured_user_data = nullptr;
+  modifier.embedder_api().SetNextFrameCallback = MOCK_ENGINE_PROC(
+      SetNextFrameCallback, ([&captured_callback, &captured_user_data](
+                                 auto engine, auto callback, auto data) {
+        captured_callback = callback;
+        captured_user_data = data;
+        return kSuccess;
+      }));
+
+  int invocation_count = 0;
+  engine->SetNextFrameCallback([&invocation_count]() { ++invocation_count; });
+  ASSERT_NE(captured_callback, nullptr);
+
+  // First invocation moves the callback and posts it to the task runner.
+  captured_callback(captured_user_data);
+  // Second invocation must safely ignore the empty moved-from closure.
+  captured_callback(captured_user_data);
+
+  engine->task_runner()->ProcessTasks();
+  EXPECT_EQ(invocation_count, 1);
+}
+
+TEST_F(FlutterWindowsEngineTest, SetNextFrameCallbackConcurrentOverwrite) {
+  FlutterWindowsEngineBuilder builder{GetContext()};
+  std::unique_ptr<FlutterWindowsEngine> engine = builder.Build();
+  EngineModifier modifier(engine.get());
+
+  std::mutex callback_mutex;
+  VoidCallback captured_callback = nullptr;
+  void* captured_user_data = nullptr;
+
+  modifier.embedder_api().SetNextFrameCallback = MOCK_ENGINE_PROC(
+      SetNextFrameCallback,
+      ([&callback_mutex, &captured_callback, &captured_user_data](
+           auto engine, auto callback, auto data) {
+        std::scoped_lock lock(callback_mutex);
+        captured_callback = callback;
+        captured_user_data = data;
+        return kSuccess;
+      }));
+
+  std::atomic<int> callback_executions{0};
+  std::atomic<bool> stop_raster{false};
+
+  engine->SetNextFrameCallback(
+      [&callback_executions]() { ++callback_executions; });
+
+  std::thread raster_thread([&]() {
+    while (!stop_raster.load()) {
+      VoidCallback cb = nullptr;
+      void* data = nullptr;
+      {
+        std::scoped_lock lock(callback_mutex);
+        cb = captured_callback;
+        data = captured_user_data;
+      }
+      if (cb) {
+        cb(data);
+      }
+    }
+  });
+
+  for (int i = 0; i < 100; ++i) {
+    engine->SetNextFrameCallback(
+        [&callback_executions]() { ++callback_executions; });
+  }
+
+  stop_raster.store(true);
+  raster_thread.join();
+
+  engine->task_runner()->ProcessTasks();
+  EXPECT_GE(callback_executions.load(), 0);
+}
+
+TEST_F(FlutterWindowsEngineTest,
+       UpdateFlutterCursorAndSetFlutterCursorDelegateToProcTable) {
+  auto windows_proc_table = std::make_shared<MockWindowsProcTable>();
+  HCURSOR hand_cursor = reinterpret_cast<HCURSOR>(11);
+  HCURSOR custom_cursor = reinterpret_cast<HCURSOR>(22);
+
+  EXPECT_CALL(*windows_proc_table, LoadCursor(nullptr, IDC_HAND))
+      .WillOnce(Return(hand_cursor));
+  EXPECT_CALL(*windows_proc_table, SetCursor(hand_cursor)).Times(1);
+  EXPECT_CALL(*windows_proc_table, SetCursor(custom_cursor)).Times(1);
+
+  FlutterWindowsEngineBuilder builder{GetContext()};
+  builder.SetWindowsProcTable(windows_proc_table);
+  std::unique_ptr<FlutterWindowsEngine> engine = builder.Build();
+
+  engine->UpdateFlutterCursor("click");
+  engine->SetFlutterCursor(custom_cursor);
+}
+
 #ifndef FLUTTER_RELEASE
 TEST_F(FlutterWindowsEngineTest, MaxD3DFeatureLevelCapsANGLEDevice) {
+  fml::ScopedSetLogSettings scoped_log_settings(
+      {.min_log_level = fml::kLogWarning});
   fml::testing::LogCapture log_capture;
   _putenv_s("FLUTTER_WINDOWS_MAX_D3D_FEATURE_LEVEL", "10_0");
   FlutterWindowsEngineBuilder builder{GetContext()};

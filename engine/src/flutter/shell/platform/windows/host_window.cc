@@ -11,11 +11,9 @@
 
 #include <dwmapi.h>
 
-#include "flutter/shell/platform/windows/display_manager.h"
 #include "flutter/shell/platform/windows/dpi_utils.h"
 #include "flutter/shell/platform/windows/flutter_window.h"
 #include "flutter/shell/platform/windows/flutter_windows_view_controller.h"
-#include "flutter/shell/platform/windows/rect_helper.h"
 #include "flutter/shell/platform/windows/wchar_util.h"
 #include "flutter/shell/platform/windows/window_manager.h"
 
@@ -115,44 +113,6 @@ void SetChildContent(HWND content, HWND window) {
   MoveWindow(content, client_rect.left, client_rect.top,
              client_rect.right - client_rect.left,
              client_rect.bottom - client_rect.top, true);
-}
-
-// Adjusts a 1D segment (defined by origin and size) to fit entirely within
-// a destination segment. If the segment is larger than the destination, it is
-// first shrunk to fit. Then, it's shifted to be within the bounds.
-//
-// Let the destination be "{...}" and the segment to adjust be "[...]".
-//
-// Case 1: The segment sticks out to the right.
-//
-//   Before:      {------[----}------]
-//   After:       {------[----]}
-//
-// Case 2: The segment sticks out to the left.
-//
-//   Before: [------{----]------}
-//   After:        {[----]------}
-void AdjustAlongAxis(LONG dst_origin, LONG dst_size, LONG* origin, LONG* size) {
-  *size = std::min(dst_size, *size);
-  if (*origin < dst_origin)
-    *origin = dst_origin;
-  else
-    *origin = std::min(dst_origin + dst_size, *origin + *size) - *size;
-}
-
-RECT AdjustToFit(const RECT& parent, const RECT& child) {
-  auto new_x = child.left;
-  auto new_y = child.top;
-  auto new_width = flutter::RectWidth(child);
-  auto new_height = flutter::RectHeight(child);
-  AdjustAlongAxis(parent.left, flutter::RectWidth(parent), &new_x, &new_width);
-  AdjustAlongAxis(parent.top, flutter::RectHeight(parent), &new_y, &new_height);
-  RECT result;
-  result.left = new_x;
-  result.right = new_x + new_width;
-  result.top = new_y;
-  result.bottom = new_y + new_height;
-  return result;
 }
 
 flutter::BoxConstraints FromWindowConstraints(
@@ -360,6 +320,9 @@ HostWindow::~HostWindow() {
 }
 
 HostWindow* HostWindow::GetThisFromHandle(HWND hwnd) {
+  if (!hwnd) {
+    return nullptr;
+  }
   wchar_t class_name[256];
   if (!GetClassName(hwnd, class_name, sizeof(class_name) / sizeof(wchar_t))) {
     FML_LOG(ERROR) << "Failed to get class name for window handle " << hwnd
@@ -379,15 +342,21 @@ HWND HostWindow::GetWindowHandle() const {
 }
 
 HWND HostWindow::GetFlutterViewWindowHandle() const {
-  return view_controller_->view()->GetWindowHandle();
+  return view_controller_ && view_controller_->view()
+             ? view_controller_->view()->GetWindowHandle()
+             : nullptr;
 }
 
 void HostWindow::FocusRootViewOf(HostWindow* window) {
-  auto child_content = window->view_controller_->view()->GetWindowHandle();
-  if (window != nullptr && child_content != nullptr) {
+  if (window == nullptr || !window->view_controller_ ||
+      !window->view_controller_->view()) {
+    return;
+  }
+  if (HWND child_content =
+          window->view_controller_->view()->GetWindowHandle()) {
     SetFocus(child_content);
   }
-};
+}
 
 void HostWindow::HandleWindowActivation(HWND hwnd, WPARAM wparam) {
   if (LOWORD(wparam) == WA_INACTIVE) {
@@ -507,7 +476,7 @@ LRESULT HostWindow::HandleMessage(HWND hwnd,
     }
 
     case WM_SIZE: {
-      auto child_content = view_controller_->view()->GetWindowHandle();
+      auto child_content = GetFlutterViewWindowHandle();
       if (child_content != nullptr) {
         // Resize and reposition the child content window.
         RECT client_rect;
@@ -562,22 +531,21 @@ void HostWindow::SetContentSize(const WindowSizeRequest& size) {
   }
 
   if (GetFullscreen()) {
+    const auto& saved_info = fullscreen_controller_.saved_window_info();
     std::optional<Size> const window_size = GetWindowSizeForClientSize(
         *engine_->windows_proc_table(),
         Size(size.preferred_view_width, size.preferred_view_height),
         box_constraints_.smallest(), box_constraints_.biggest(),
-        saved_window_info_.style, saved_window_info_.ex_style, nullptr);
+        saved_info.style, saved_info.ex_style, window_handle_);
     if (!window_size) {
       return;
     }
 
-    saved_window_info_.client_size =
+    fullscreen_controller_.UpdateSavedWindowGeometry(
         ActualWindowSize{.width = size.preferred_view_width,
-                         .height = size.preferred_view_height};
-    saved_window_info_.rect.right =
-        saved_window_info_.rect.left + static_cast<LONG>(window_size->width());
-    saved_window_info_.rect.bottom =
-        saved_window_info_.rect.top + static_cast<LONG>(window_size->height());
+                         .height = size.preferred_view_height},
+        static_cast<LONG>(window_size->width()),
+        static_cast<LONG>(window_size->height()));
   } else {
     WINDOWINFO window_info = {.cbSize = sizeof(WINDOWINFO)};
     GetWindowInfo(window_handle_, &window_info);
@@ -586,7 +554,7 @@ void HostWindow::SetContentSize(const WindowSizeRequest& size) {
         *engine_->windows_proc_table(),
         Size(size.preferred_view_width, size.preferred_view_height),
         box_constraints_.smallest(), box_constraints_.biggest(),
-        window_info.dwStyle, window_info.dwExStyle, nullptr);
+        window_info.dwStyle, window_info.dwExStyle, window_handle_);
 
     if (!window_size) {
       return;
@@ -602,20 +570,19 @@ void HostWindow::SetConstraints(const WindowConstraints& constraints) {
   box_constraints_ = FromWindowConstraints(constraints);
 
   if (GetFullscreen()) {
+    const auto& saved_info = fullscreen_controller_.saved_window_info();
     std::optional<Size> const window_size = GetWindowSizeForClientSize(
         *engine_->windows_proc_table(),
-        Size(saved_window_info_.client_size.width,
-             saved_window_info_.client_size.height),
+        Size(saved_info.client_size.width, saved_info.client_size.height),
         box_constraints_.smallest(), box_constraints_.biggest(),
-        saved_window_info_.style, saved_window_info_.ex_style, nullptr);
+        saved_info.style, saved_info.ex_style, window_handle_);
     if (!window_size) {
       return;
     }
 
-    saved_window_info_.rect.right =
-        saved_window_info_.rect.left + static_cast<LONG>(window_size->width());
-    saved_window_info_.rect.bottom =
-        saved_window_info_.rect.top + static_cast<LONG>(window_size->height());
+    fullscreen_controller_.UpdateSavedWindowGeometry(
+        saved_info.client_size, static_cast<LONG>(window_size->width()),
+        static_cast<LONG>(window_size->height()));
   } else {
     auto const client_size = GetWindowContentSize(window_handle_);
     auto const current_size = Size(client_size.width, client_size.height);
@@ -624,7 +591,7 @@ void HostWindow::SetConstraints(const WindowConstraints& constraints) {
     std::optional<Size> const window_size = GetWindowSizeForClientSize(
         *engine_->windows_proc_table(), current_size,
         box_constraints_.smallest(), box_constraints_.biggest(),
-        window_info.dwStyle, window_info.dwExStyle, nullptr);
+        window_info.dwStyle, window_info.dwExStyle, window_handle_);
 
     if (window_size && current_size != window_size) {
       SetWindowPos(window_handle_, NULL, 0, 0, window_size->width(),
@@ -634,168 +601,25 @@ void HostWindow::SetConstraints(const WindowConstraints& constraints) {
   }
 }
 
-// The fullscreen method is largely adapted from the method found in chromium:
-// See:
-//
-// * https://chromium.googlesource.com/chromium/src/+/refs/heads/main/ui/views/win/fullscreen_handler.h
-// * https://chromium.googlesource.com/chromium/src/+/refs/heads/main/ui/views/win/fullscreen_handler.cc
 void HostWindow::SetFullscreen(
     bool fullscreen,
     std::optional<FlutterEngineDisplayId> display_id) {
-  if (fullscreen == GetFullscreen()) {
-    return;
-  }
-
-  if (fullscreen) {
-    WINDOWINFO window_info = {.cbSize = sizeof(WINDOWINFO)};
-    GetWindowInfo(window_handle_, &window_info);
-    saved_window_info_.style = window_info.dwStyle;
-    saved_window_info_.ex_style = window_info.dwExStyle;
-    // Store the original window rect, DPI, and monitor info to detect changes
-    // and more accurately restore window placements when exiting fullscreen.
-    ::GetWindowRect(window_handle_, &saved_window_info_.rect);
-    saved_window_info_.client_size = GetWindowContentSize(window_handle_);
-    saved_window_info_.dpi = GetDpiForHWND(window_handle_);
-    saved_window_info_.monitor =
-        MonitorFromWindow(window_handle_, MONITOR_DEFAULTTONEAREST);
-    saved_window_info_.monitor_info.cbSize =
-        sizeof(saved_window_info_.monitor_info);
-    GetMonitorInfo(saved_window_info_.monitor,
-                   &saved_window_info_.monitor_info);
-  }
-
-  if (fullscreen) {
-    // Next, get the raw HMONITOR that we want to be fullscreened on
-    HMONITOR monitor =
-        MonitorFromWindow(window_handle_, MONITOR_DEFAULTTONEAREST);
-    if (display_id) {
-      if (auto const display =
-              engine_->display_manager()->FindById(display_id.value())) {
-        monitor = reinterpret_cast<HMONITOR>(display->display_id);
-      }
-    }
-
-    MONITORINFO monitor_info;
-    monitor_info.cbSize = sizeof(monitor_info);
-    if (!GetMonitorInfo(monitor, &monitor_info)) {
-      FML_LOG(ERROR) << "Cannot set window fullscreen because the monitor info "
-                        "was not found";
-    }
-
-    auto const width = RectWidth(monitor_info.rcMonitor);
-    auto const height = RectHeight(monitor_info.rcMonitor);
-    WINDOWINFO window_info = {.cbSize = sizeof(WINDOWINFO)};
-    GetWindowInfo(window_handle_, &window_info);
-
-    // Set new window style and size.
-    SetWindowLong(window_handle_, GWL_STYLE,
-                  saved_window_info_.style & ~(WS_CAPTION | WS_THICKFRAME));
-    SetWindowLong(
-        window_handle_, GWL_EXSTYLE,
-        saved_window_info_.ex_style & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE |
-                                        WS_EX_CLIENTEDGE | WS_EX_STATICEDGE));
-
-    // We call SetWindowPos first to set the window flags immediately. This
-    // makes it so that the WM_GETMINMAXINFO gets called with the correct window
-    // and content sizes.
-    SetWindowPos(window_handle_, NULL, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-
-    SetWindowPos(window_handle_, nullptr, monitor_info.rcMonitor.left,
-                 monitor_info.rcMonitor.top, width, height,
-                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-  } else {
-    // Restore the window style and bounds saved prior to entering fullscreen.
-    // Use WS_VISIBLE for windows shown after SetFullscreen: crbug.com/1062251.
-    // Making multiple window adjustments here is ugly, but if SetWindowPos()
-    // doesn't redraw, the taskbar won't be repainted.
-    SetWindowLong(window_handle_, GWL_STYLE,
-                  saved_window_info_.style | WS_VISIBLE);
-    SetWindowLong(window_handle_, GWL_EXSTYLE, saved_window_info_.ex_style);
-
-    // We call SetWindowPos first to set the window flags immediately. This
-    // makes it so that the WM_GETMINMAXINFO gets called with the correct window
-    // and content sizes.
-    SetWindowPos(window_handle_, NULL, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-
-    HMONITOR monitor =
-        MonitorFromRect(&saved_window_info_.rect, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO monitor_info;
-    monitor_info.cbSize = sizeof(monitor_info);
-    GetMonitorInfo(monitor, &monitor_info);
-
-    auto window_rect = saved_window_info_.rect;
-
-    // Adjust the window bounds to restore, if displays were disconnected,
-    // virtually rearranged, or otherwise changed metrics during fullscreen.
-    if (monitor != saved_window_info_.monitor ||
-        !AreRectsEqual(saved_window_info_.monitor_info.rcWork,
-                       monitor_info.rcWork)) {
-      window_rect = AdjustToFit(monitor_info.rcWork, window_rect);
-    }
-
-    auto const fullscreen_dpi = GetDpiForHWND(window_handle_);
-    SetWindowPos(window_handle_, nullptr, window_rect.left, window_rect.top,
-                 RectWidth(window_rect), RectHeight(window_rect),
-                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    auto const final_dpi = GetDpiForHWND(window_handle_);
-    if (final_dpi != saved_window_info_.dpi || final_dpi != fullscreen_dpi) {
-      // Reissue SetWindowPos if the DPI changed from saved or fullscreen DPIs.
-      // The first call may misinterpret bounds spanning displays, if the
-      // fullscreen display's DPI does not match the target display's DPI.
-      //
-      // Scale and clamp the bounds if the final DPI changed from the saved DPI.
-      // This more accurately matches the original placement, while avoiding
-      // unexpected offscreen placement in a recongifured multi-screen space.
-      if (final_dpi != saved_window_info_.dpi) {
-        auto const scale =
-            final_dpi / static_cast<float>(saved_window_info_.dpi);
-        auto const width = static_cast<LONG>(scale * RectWidth(window_rect));
-        auto const height = static_cast<LONG>(scale * RectHeight(window_rect));
-        window_rect.right = window_rect.left + width;
-        window_rect.bottom = window_rect.top + height;
-        window_rect = AdjustToFit(monitor_info.rcWork, window_rect);
-      }
-
-      SetWindowPos(window_handle_, nullptr, window_rect.left, window_rect.top,
-                   RectWidth(window_rect), RectHeight(window_rect),
-                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    }
-  }
-
-  if (!task_bar_list_) {
-    HRESULT hr =
-        ::CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
-                           IID_PPV_ARGS(&task_bar_list_));
-    if (SUCCEEDED(hr) && FAILED(task_bar_list_->HrInit())) {
-      task_bar_list_ = nullptr;
-    }
-  }
-
-  // As per MSDN marking the window as fullscreen should ensure that the
-  // taskbar is moved to the bottom of the Z-order when the fullscreen window
-  // is activated. If the window is not fullscreen, the Shell falls back to
-  // heuristics to determine how the window should be treated, which means
-  // that it could still consider the window as fullscreen. :(
-  if (task_bar_list_) {
-    task_bar_list_->MarkFullscreenWindow(window_handle_, !!fullscreen);
-  }
-
-  is_fullscreen_ = fullscreen;
+  fullscreen_controller_.SetFullscreen(
+      window_handle_, engine_->display_manager().get(),
+      engine_->windows_proc_table().get(), fullscreen, display_id);
 }
 
 bool HostWindow::GetFullscreen() const {
-  return is_fullscreen_;
+  return fullscreen_controller_.GetFullscreen();
 }
 
 ActualWindowSize HostWindow::GetWindowContentSize(HWND hwnd) {
-  RECT rect;
-  GetClientRect(hwnd, &rect);
+  RECT rect = {};
+  if (!GetClientRect(hwnd, &rect)) {
+    return {.width = 0, .height = 0};
+  }
   double const dpr = FlutterDesktopGetDpiForHWND(hwnd) /
                      static_cast<double>(USER_DEFAULT_SCREEN_DPI);
-  double const width = rect.right / dpr;
-  double const height = rect.bottom / dpr;
   return {
       .width = rect.right / dpr,
       .height = rect.bottom / dpr,

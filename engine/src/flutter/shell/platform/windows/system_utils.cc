@@ -51,7 +51,7 @@ std::vector<std::wstring> GetPreferredLanguages(
 
   // Extract the individual languages from the buffer.
   size_t start = 0;
-  while (true) {
+  while (start < buffer.size()) {
     // The buffer is terminated by an empty string (i.e., a double null).
     if (buffer[start] == L'\0') {
       break;
@@ -82,6 +82,10 @@ LanguageInfo ParseLanguageName(std::wstring language_name) {
     components.push_back(component);
   }
 
+  if (components.empty()) {
+    return info;
+  }
+
   // Determine which components are which.
   info.language = components[0];
   if (components.size() == 3) {
@@ -102,12 +106,12 @@ std::wstring GetUserTimeFormat() {
   // Rather than do the call-allocate-call-free dance, just use a sufficiently
   // large buffer to handle any reasonable time format string.
   const int kBufferSize = 100;
-  wchar_t buffer[kBufferSize];
+  wchar_t buffer[kBufferSize] = {};
   if (::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_STIMEFORMAT, buffer,
                         kBufferSize) == 0) {
     return std::wstring();
   }
-  return std::wstring(buffer, kBufferSize);
+  return std::wstring(buffer);
 }
 
 bool Prefer24HourTime(std::wstring time_format) {

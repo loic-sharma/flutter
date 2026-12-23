@@ -78,6 +78,53 @@ TEST(FlutterProjectBundle, DartEntrypointArguments) {
   EXPECT_EQ(retrieved_arguments[1], "arg2");
 }
 
+TEST(FlutterProjectBundle, NullPathsAreHandledSafely) {
+  FlutterDesktopEngineProperties properties = {};
+  properties.assets_path = nullptr;
+  properties.icu_data_path = nullptr;
+  properties.aot_library_path = nullptr;
+
+  FlutterProjectBundle project(properties);
+  EXPECT_FALSE(project.HasValidPaths());
+  EXPECT_TRUE(project.assets_path().empty());
+  EXPECT_TRUE(project.icu_path().empty());
+}
+
+TEST(FlutterProjectBundle, NullAssetsPathWithRelativeIcuPathIsInvalid) {
+  FlutterDesktopEngineProperties properties = {};
+  properties.assets_path = nullptr;
+  properties.icu_data_path = L"icudtl.dat";
+
+  FlutterProjectBundle project(properties);
+  EXPECT_FALSE(project.HasValidPaths());
+  EXPECT_TRUE(project.assets_path().empty());
+  EXPECT_FALSE(project.icu_path().empty());
+}
+
+TEST(FlutterProjectBundle, NullDartEntrypointArgvIsIgnored) {
+  FlutterDesktopEngineProperties properties = {};
+  properties.assets_path = L"C:\\foo\\flutter_assets";
+  properties.icu_data_path = L"C:\\foo\\icudtl.dat";
+  properties.dart_entrypoint_argc = 3;
+  properties.dart_entrypoint_argv = nullptr;
+
+  FlutterProjectBundle project(properties);
+  EXPECT_TRUE(project.dart_entrypoint_arguments().empty());
+}
+
+TEST(FlutterProjectBundle, NullElementInDartEntrypointArgvIsSkipped) {
+  FlutterDesktopEngineProperties properties = {};
+  properties.assets_path = L"C:\\foo\\flutter_assets";
+  properties.icu_data_path = L"C:\\foo\\icudtl.dat";
+  std::vector<const char*> test_arguments = {"arg1", nullptr, "arg2"};
+  properties.dart_entrypoint_argc = test_arguments.size();
+  properties.dart_entrypoint_argv = test_arguments.data();
+
+  FlutterProjectBundle project(properties);
+  EXPECT_EQ(project.dart_entrypoint_arguments(),
+            (std::vector<std::string>{"arg1", "arg2"}));
+}
+
 #ifndef FLUTTER_RELEASE
 TEST(FlutterProjectBundle, Switches) {
   FlutterDesktopEngineProperties properties = {};

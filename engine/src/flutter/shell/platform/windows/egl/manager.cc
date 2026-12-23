@@ -315,6 +315,7 @@ bool Manager::InitializeContexts() {
       ::eglCreateContext(display_, config_, render_context, context_attributes);
   if (resource_context == EGL_NO_CONTEXT) {
     LogEGLError("Failed to create EGL resource context");
+    ::eglDestroyContext(display_, render_context);
     return false;
   }
 

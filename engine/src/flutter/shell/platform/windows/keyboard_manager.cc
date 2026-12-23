@@ -127,7 +127,7 @@ KeyboardManager::KeyboardManager(WindowDelegate* delegate)
       should_synthesize_ctrl_left_up(false),
       processing_event_(false) {}
 
-void KeyboardManager::RedispatchEvent(std::unique_ptr<PendingEvent> event) {
+void KeyboardManager::RedispatchEvent(std::shared_ptr<PendingEvent> event) {
   for (const Win32Message& message : event->session) {
     // Never redispatch sys keys, because their original messages have been
     // passed to the system default processor.
@@ -222,11 +222,13 @@ bool KeyboardManager::HandleMessage(UINT const action,
         } else {
           character = IsPrintable(code_point) ? code_point : 0;
         }
-        auto event = std::make_unique<PendingEvent>(PendingEvent{
+        auto event = std::make_shared<PendingEvent>(PendingEvent{
             .key = key_code,
             .scancode = scancode,
-            .action = static_cast<UINT>(action == WM_SYSCHAR ? WM_SYSKEYDOWN
-                                                             : WM_KEYDOWN),
+            .action = static_cast<UINT>(
+                (action == WM_SYSCHAR || action == WM_SYSDEADCHAR)
+                    ? WM_SYSKEYDOWN
+                    : WM_KEYDOWN),
             .character = character,
             .extended = extended,
             .was_down = was_down,
@@ -249,7 +251,7 @@ bool KeyboardManager::HandleMessage(UINT const action,
       // of text input, and WM_DEADCHAR will be incorporated into a later
       // WM_CHAR with the full character.
       if (action == WM_CHAR) {
-        auto event = std::make_unique<PendingEvent>(PendingEvent{
+        auto event = std::make_shared<PendingEvent>(PendingEvent{
             .action = WM_CHAR,
             .character = code_point,
             .session = std::move(current_session_),
@@ -327,7 +329,7 @@ bool KeyboardManager::HandleMessage(UINT const action,
 
       // This key down message is not followed by a char message. Conclude this
       // session.
-      auto event = std::make_unique<PendingEvent>(PendingEvent{
+      auto event = std::make_shared<PendingEvent>(PendingEvent{
           .key = key_code,
           .scancode = scancode,
           .action = action,
@@ -363,7 +365,7 @@ void KeyboardManager::ProcessNextEvent() {
   });
 }
 
-void KeyboardManager::PerformProcessEvent(std::unique_ptr<PendingEvent> event,
+void KeyboardManager::PerformProcessEvent(std::shared_ptr<PendingEvent> event,
                                           std::function<void()> callback) {
   // PendingEvent::action being WM_CHAR means this is a char message without
   // a preceding key message, and should be dispatched immediately.
@@ -373,20 +375,22 @@ void KeyboardManager::PerformProcessEvent(std::unique_ptr<PendingEvent> event,
     return;
   }
 
-  // A unique_ptr can't be sent into a lambda without C++23's
-  // move_only_function. Until then, `event` is sent as a raw pointer, hoping
-  // WindowDelegate::OnKey to correctly call it once and only once.
-  PendingEvent* event_p = event.release();
+  const WPARAM key = event->key;
+  const uint8_t scancode = event->scancode;
+  const UINT action = event->action;
+  const char32_t character = event->character;
+  const bool extended = event->extended;
+  const bool was_down = event->was_down;
   window_delegate_->OnKey(
-      event_p->key, event_p->scancode, event_p->action, event_p->character,
-      event_p->extended, event_p->was_down,
-      [this, event_p, callback = std::move(callback)](bool handled) {
-        HandleOnKeyResult(std::unique_ptr<PendingEvent>(event_p), handled);
+      key, scancode, action, character, extended, was_down,
+      [this, event = std::move(event),
+       callback = std::move(callback)](bool handled) mutable {
+        HandleOnKeyResult(std::move(event), handled);
         callback();
       });
 }
 
-void KeyboardManager::HandleOnKeyResult(std::unique_ptr<PendingEvent> event,
+void KeyboardManager::HandleOnKeyResult(std::shared_ptr<PendingEvent> event,
                                         bool framework_handled) {
   const UINT last_action = event->session.back().action;
   // SYS messages must not be redispached, and their text content is not

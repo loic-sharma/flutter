@@ -4,6 +4,7 @@
 
 #include "flutter/shell/platform/windows/egl/manager.h"
 
+#include "flutter/shell/platform/windows/egl/context.h"
 #include "gtest/gtest.h"
 
 namespace flutter {
@@ -44,6 +45,39 @@ TEST(EGLManagerTest, FeatureLevel10CapLimitsToOpenGLES2) {
   ASSERT_NE(capped, nullptr);
   EXPECT_TRUE(CanCreateGLESContext(*capped, 2));
   EXPECT_FALSE(CanCreateGLESContext(*capped, 3));
+}
+
+TEST(EGLManagerTest, ContextDestructorHandlesPartialInvalidHandles) {
+  {
+    egl::Context both_invalid(EGL_NO_DISPLAY, EGL_NO_CONTEXT);
+    EXPECT_EQ(both_invalid.GetHandle(), EGL_NO_CONTEXT);
+  }
+  {
+    egl::Context no_display(EGL_NO_DISPLAY,
+                            reinterpret_cast<EGLContext>(0x1234));
+    EXPECT_EQ(no_display.GetHandle(), reinterpret_cast<EGLContext>(0x1234));
+  }
+  {
+    egl::Context no_context(reinterpret_cast<EGLDisplay>(0x1234),
+                            EGL_NO_CONTEXT);
+    EXPECT_EQ(no_context.GetHandle(), EGL_NO_CONTEXT);
+  }
+}
+
+TEST(EGLManagerTest, ContextMakeCurrentAndClearCurrent) {
+  auto manager = egl::Manager::Create(egl::GpuPreference::NoPreference,
+                                      /*allow_inverted_surface=*/false);
+  ASSERT_NE(manager, nullptr);
+  ASSERT_NE(manager->render_context(), nullptr);
+  ASSERT_NE(manager->resource_context(), nullptr);
+
+  EXPECT_TRUE(manager->render_context()->MakeCurrent());
+  EXPECT_TRUE(manager->render_context()->IsCurrent());
+  EXPECT_TRUE(manager->HasContextCurrent());
+
+  EXPECT_TRUE(manager->render_context()->ClearCurrent());
+  EXPECT_FALSE(manager->render_context()->IsCurrent());
+  EXPECT_FALSE(manager->HasContextCurrent());
 }
 
 }  // namespace testing

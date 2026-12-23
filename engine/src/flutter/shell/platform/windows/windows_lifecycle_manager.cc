@@ -124,12 +124,15 @@ class ThreadSnapshot {
     thread.dwSize = sizeof(thread);
     if (!::Thread32First(thread_snapshot_, &thread)) {
       DWORD error_num = ::GetLastError();
-      char msg[256];
-      ::FormatMessageA(
-          FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
-          error_num, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), msg, 256,
-          nullptr);
-      FML_LOG(ERROR) << "Failed to get thread(" << error_num << "): " << msg;
+      char msg[256] = {};
+      if (::FormatMessageA(
+              FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
+              error_num, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), msg,
+              sizeof(msg), nullptr) > 0) {
+        FML_LOG(ERROR) << "Failed to get thread(" << error_num << "): " << msg;
+      } else {
+        FML_LOG(ERROR) << "Failed to get thread(" << error_num << ")";
+      }
       return std::nullopt;
     }
     return thread;

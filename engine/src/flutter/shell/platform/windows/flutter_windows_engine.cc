@@ -4,8 +4,6 @@
 
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
 
-#include <dwmapi.h>
-
 #include <filesystem>
 #include <shared_mutex>
 #include <sstream>
@@ -24,6 +22,7 @@
 #include "flutter/shell/platform/windows/display_manager.h"
 #include "flutter/shell/platform/windows/flutter_windows_view.h"
 #include "flutter/shell/platform/windows/keyboard_key_channel_handler.h"
+#include "flutter/shell/platform/windows/renderer_config.h"
 #include "flutter/shell/platform/windows/system_utils.h"
 #include "flutter/shell/platform/windows/task_runner.h"
 #include "flutter/shell/platform/windows/window_manager.h"
@@ -37,127 +36,19 @@ static constexpr char kAccessibilityChannelName[] = "flutter/accessibility";
 
 namespace flutter {
 
-namespace {
-
-// Lifted from vsync_waiter_fallback.cc
-static std::chrono::nanoseconds SnapToNextTick(
-    std::chrono::nanoseconds value,
-    std::chrono::nanoseconds tick_phase,
-    std::chrono::nanoseconds tick_interval) {
-  std::chrono::nanoseconds offset = (tick_phase - value) % tick_interval;
-  if (offset != std::chrono::nanoseconds::zero())
-    offset = offset + tick_interval;
-  return value + offset;
-}
-
-// Creates and returns a FlutterRendererConfig that renders to the view (if any)
-// of a FlutterWindowsEngine, using OpenGL (via ANGLE).
-// The user_data received by the render callbacks refers to the
-// FlutterWindowsEngine.
-FlutterRendererConfig GetOpenGLRendererConfig() {
-  FlutterRendererConfig config = {};
-  config.type = kOpenGL;
-  config.open_gl.struct_size = sizeof(config.open_gl);
-  config.open_gl.make_current = [](void* user_data) -> bool {
-    auto host = static_cast<FlutterWindowsEngine*>(user_data);
-    if (!host->egl_manager()) {
-      return false;
-    }
-    return host->egl_manager()->render_context()->MakeCurrent();
-  };
-  config.open_gl.clear_current = [](void* user_data) -> bool {
-    auto host = static_cast<FlutterWindowsEngine*>(user_data);
-    if (!host->egl_manager()) {
-      return false;
-    }
-    return host->egl_manager()->render_context()->ClearCurrent();
-  };
-  config.open_gl.present = [](void* user_data) -> bool { FML_UNREACHABLE(); };
-  config.open_gl.fbo_reset_after_present = true;
-  config.open_gl.fbo_with_frame_info_callback =
-      [](void* user_data, const FlutterFrameInfo* info) -> uint32_t {
-    FML_UNREACHABLE();
-  };
-  config.open_gl.gl_proc_resolver = [](void* user_data,
-                                       const char* what) -> void* {
-    return reinterpret_cast<void*>(eglGetProcAddress(what));
-  };
-  config.open_gl.make_resource_current = [](void* user_data) -> bool {
-    auto host = static_cast<FlutterWindowsEngine*>(user_data);
-    if (!host->egl_manager()) {
-      return false;
-    }
-    return host->egl_manager()->resource_context()->MakeCurrent();
-  };
-  config.open_gl.gl_external_texture_frame_callback =
-      [](void* user_data, int64_t texture_id, size_t width, size_t height,
-         FlutterOpenGLTexture* texture) -> bool {
-    auto host = static_cast<FlutterWindowsEngine*>(user_data);
-    if (!host->texture_registrar()) {
-      return false;
-    }
-    return host->texture_registrar()->PopulateTexture(texture_id, width, height,
-                                                      texture);
-  };
-  return config;
-}
-
-// Creates and returns a FlutterRendererConfig that renders to the view (if any)
-// of a FlutterWindowsEngine, using software rasterization.
-// The user_data received by the render callbacks refers to the
-// FlutterWindowsEngine.
-FlutterRendererConfig GetSoftwareRendererConfig() {
-  FlutterRendererConfig config = {};
-  config.type = kSoftware;
-  config.software.struct_size = sizeof(config.software);
-  config.software.surface_present_callback =
-      [](void* user_data, const void* allocation, size_t row_bytes,
-         size_t height) {
-        FML_UNREACHABLE();
-        return false;
-      };
-  return config;
-}
-
-// Converts a FlutterPlatformMessage to an equivalent FlutterDesktopMessage.
-static FlutterDesktopMessage ConvertToDesktopMessage(
-    const FlutterPlatformMessage& engine_message) {
-  FlutterDesktopMessage message = {};
-  message.struct_size = sizeof(message);
-  message.channel = engine_message.channel;
-  message.message = engine_message.message;
-  message.message_size = engine_message.message_size;
-  message.response_handle = engine_message.response_handle;
-  return message;
-}
-
-// Converts a LanguageInfo struct to a FlutterLocale struct. |info| must outlive
-// the returned value, since the returned FlutterLocale has pointers into it.
-FlutterLocale CovertToFlutterLocale(const LanguageInfo& info) {
-  FlutterLocale locale = {};
-  locale.struct_size = sizeof(FlutterLocale);
-  locale.language_code = info.language.c_str();
-  if (!info.region.empty()) {
-    locale.country_code = info.region.c_str();
-  }
-  if (!info.script.empty()) {
-    locale.script_code = info.script.c_str();
-  }
-  return locale;
-}
-
-}  // namespace
-
 FlutterWindowsEngine::FlutterWindowsEngine(
     const FlutterProjectBundle& project,
     std::shared_ptr<WindowsProcTable> windows_proc_table)
     : project_(std::make_unique<FlutterProjectBundle>(project)),
-      windows_proc_table_(std::move(windows_proc_table)),
       aot_data_(nullptr, nullptr),
-      lifecycle_manager_(std::make_unique<WindowsLifecycleManager>(this)) {
+      vsync_scheduler_(std::make_unique<VsyncScheduler>()),
+      lifecycle_manager_(std::make_unique<WindowsLifecycleManager>(this)),
+      windows_proc_table_(std::move(windows_proc_table)) {
   if (windows_proc_table_ == nullptr) {
     windows_proc_table_ = std::make_shared<WindowsProcTable>();
   }
+  cursor_provider_ =
+      std::make_unique<WindowsCursorProvider>(windows_proc_table_);
 
   gl_ = egl::ProcTable::Create();
 
@@ -193,22 +84,7 @@ FlutterWindowsEngine::FlutterWindowsEngine(
       std::make_unique<FlutterWindowsTextureRegistrar>(this, gl_);
 
   // Check for impeller support.
-  auto& switches = project_->GetSwitches();
-  bool enable_impeller = true;
-  if (project_->impeller_switch() == FlutterImpellerSwitch::Enabled) {
-    enable_impeller = true;
-  } else if (project_->impeller_switch() == FlutterImpellerSwitch::Disabled) {
-    enable_impeller = false;
-  }
-  for (const auto& env_switch : switches) {
-    if (env_switch == "--enable-impeller" ||
-        env_switch == "--enable-impeller=true") {
-      enable_impeller = true;
-    } else if (env_switch == "--enable-impeller=false") {
-      enable_impeller = false;
-    }
-  }
-  enable_impeller_ = enable_impeller;
+  enable_impeller_ = ResolveImpellerEnabled(*project_);
 
   const std::optional<egl::D3DFeatureLevel> max_d3d_feature_level =
       project_->max_d3d_feature_level();
@@ -313,47 +189,8 @@ bool FlutterWindowsEngine::Run(std::string_view entrypoint) {
   // value so that all provided arguments are used.
   std::string executable_name = GetExecutableName();
   std::vector<const char*> argv = {executable_name.c_str()};
-  std::vector<std::string> switches = project_->GetSwitches();
-  if (enable_impeller_) {
-    if (std::find(switches.begin(), switches.end(),
-                  "--impeller-use-sdfs=true") == switches.end() &&
-        std::find(switches.begin(), switches.end(),
-                  "--impeller-use-sdfs=false") == switches.end()) {
-      switches.push_back("--impeller-use-sdfs=true");
-    }
-    if (std::find(switches.begin(), switches.end(), "--enable-impeller") ==
-            switches.end() &&
-        std::find(switches.begin(), switches.end(), "--enable-impeller=true") ==
-            switches.end()) {
-      // Impeller was enabled programmatically, so forward the switch to the
-      // engine.
-      switches.push_back("--enable-impeller");
-    }
-    if (egl_manager_ && egl_manager_->surface_origin_is_top_left()) {
-      // ANGLE gave us a window surface with an inverted Y axis, so the default
-      // framebuffer is top-down. Tell Impeller so that it stores backing store
-      // contents in the same orientation and the presenting blit stays a
-      // straight copy.
-      switches.push_back("--impeller-top-left-default-framebuffer-origin");
-    }
-  } else if (project_->impeller_switch() == FlutterImpellerSwitch::Disabled) {
-    if (std::find(switches.begin(), switches.end(),
-                  "--enable-impeller=false") == switches.end()) {
-      // Impeller was disabled programmatically, so forward the switch to the
-      // engine.
-      switches.push_back("--enable-impeller=false");
-    }
-  }
-  if (project_->enable_flutter_gpu()) {
-    if (std::find(switches.begin(), switches.end(), "--enable-flutter-gpu") ==
-            switches.end() &&
-        std::find(switches.begin(), switches.end(),
-                  "--enable-flutter-gpu=true") == switches.end()) {
-      // Flutter GPU was enabled programmatically, so forward the switch to
-      // the engine.
-      switches.push_back("--enable-flutter-gpu");
-    }
-  }
+  std::vector<std::string> switches =
+      BuildEngineSwitches(*project_, egl_manager_.get(), enable_impeller_);
   std::transform(
       switches.begin(), switches.end(), std::back_inserter(argv),
       [](const std::string& arg) -> const char* { return arg.c_str(); });
@@ -548,10 +385,10 @@ bool FlutterWindowsEngine::Run(std::string_view entrypoint) {
                         "does not support software rendering.";
       return false;
     }
-    renderer_config = GetOpenGLRendererConfig();
+    renderer_config = CreateOpenGLRendererConfig();
   } else {
-    renderer_config =
-        egl_manager_ ? GetOpenGLRendererConfig() : GetSoftwareRendererConfig();
+    renderer_config = egl_manager_ ? CreateOpenGLRendererConfig()
+                                   : CreateSoftwareRendererConfig();
   }
 
   auto result = embedder_api_.Run(FLUTTER_ENGINE_VERSION, &renderer_config,
@@ -644,6 +481,8 @@ std::unique_ptr<FlutterWindowsView> FlutterWindowsEngine::CreateView(
              "returned an unexpected result: "
           << result << ". This indicates a bug in the Windows embedder.";
       FML_DCHECK(false);
+      std::unique_lock write_lock(views_mutex_);
+      views_.erase(view_id);
       return nullptr;
     }
 
@@ -740,29 +579,9 @@ void FlutterWindowsEngine::RemoveView(FlutterViewId view_id) {
 void FlutterWindowsEngine::OnVsync(intptr_t baton) {
   std::chrono::nanoseconds current_time =
       std::chrono::nanoseconds(embedder_api_.GetCurrentTime());
-  std::chrono::nanoseconds frame_interval = FrameInterval();
-  auto next = SnapToNextTick(current_time, start_time_, frame_interval);
-  embedder_api_.OnVsync(engine_, baton, next.count(),
-                        (next + frame_interval).count());
-}
-
-std::chrono::nanoseconds FlutterWindowsEngine::FrameInterval() {
-  if (frame_interval_override_.has_value()) {
-    return frame_interval_override_.value();
-  }
-  uint64_t interval = 16600000;
-
-  DWM_TIMING_INFO timing_info = {};
-  timing_info.cbSize = sizeof(timing_info);
-  HRESULT result = DwmGetCompositionTimingInfo(NULL, &timing_info);
-  if (result == S_OK && timing_info.rateRefresh.uiDenominator > 0 &&
-      timing_info.rateRefresh.uiNumerator > 0) {
-    interval = static_cast<double>(timing_info.rateRefresh.uiDenominator *
-                                   1000000000.0) /
-               static_cast<double>(timing_info.rateRefresh.uiNumerator);
-  }
-
-  return std::chrono::nanoseconds(interval);
+  auto timings = vsync_scheduler_->ComputeNextVsync(current_time);
+  embedder_api_.OnVsync(engine_, baton, timings.frame_start_time.count(),
+                        timings.frame_target_time.count());
 }
 
 FlutterWindowsView* FlutterWindowsEngine::view(FlutterViewId view_id) const {
@@ -831,7 +650,7 @@ bool FlutterWindowsEngine::SendPlatformMessage(
     const FlutterDesktopBinaryReply reply,
     void* user_data) {
   FlutterPlatformMessageResponseHandle* response_handle = nullptr;
-  if (reply != nullptr && user_data != nullptr) {
+  if (reply != nullptr) {
     FlutterEngineResult result =
         embedder_api_.PlatformMessageCreateResponseHandle(
             engine_, reply, user_data, &response_handle);
@@ -888,7 +707,10 @@ void FlutterWindowsEngine::ScheduleFrame() {
 }
 
 void FlutterWindowsEngine::SetNextFrameCallback(fml::closure callback) {
-  next_frame_callback_ = std::move(callback);
+  {
+    std::scoped_lock lock(next_frame_callback_mutex_);
+    next_frame_callback_ = std::move(callback);
+  }
 
   embedder_api_.SetNextFrameCallback(
       engine_,
@@ -897,48 +719,16 @@ void FlutterWindowsEngine::SetNextFrameCallback(fml::closure callback) {
         // thread.
         FlutterWindowsEngine* self =
             static_cast<FlutterWindowsEngine*>(user_data);
-
-        self->task_runner_->PostTask(std::move(self->next_frame_callback_));
+        fml::closure next_frame_callback;
+        {
+          std::scoped_lock lock(self->next_frame_callback_mutex_);
+          next_frame_callback = std::move(self->next_frame_callback_);
+        }
+        if (next_frame_callback) {
+          self->task_runner_->PostTask(std::move(next_frame_callback));
+        }
       },
       this);
-}
-
-HCURSOR FlutterWindowsEngine::GetCursorByName(
-    const std::string& cursor_name) const {
-  static auto* cursors = new std::map<std::string, const wchar_t*>{
-      {"allScroll", IDC_SIZEALL},
-      {"basic", IDC_ARROW},
-      {"click", IDC_HAND},
-      {"forbidden", IDC_NO},
-      {"help", IDC_HELP},
-      {"move", IDC_SIZEALL},
-      {"none", nullptr},
-      {"noDrop", IDC_NO},
-      {"precise", IDC_CROSS},
-      {"progress", IDC_APPSTARTING},
-      {"text", IDC_IBEAM},
-      {"resizeColumn", IDC_SIZEWE},
-      {"resizeDown", IDC_SIZENS},
-      {"resizeDownLeft", IDC_SIZENESW},
-      {"resizeDownRight", IDC_SIZENWSE},
-      {"resizeLeft", IDC_SIZEWE},
-      {"resizeLeftRight", IDC_SIZEWE},
-      {"resizeRight", IDC_SIZEWE},
-      {"resizeRow", IDC_SIZENS},
-      {"resizeUp", IDC_SIZENS},
-      {"resizeUpDown", IDC_SIZENS},
-      {"resizeUpLeft", IDC_SIZENWSE},
-      {"resizeUpRight", IDC_SIZENESW},
-      {"resizeUpLeftDownRight", IDC_SIZENWSE},
-      {"resizeUpRightDownLeft", IDC_SIZENESW},
-      {"wait", IDC_WAIT},
-  };
-  const wchar_t* idc_name = IDC_ARROW;
-  auto it = cursors->find(cursor_name);
-  if (it != cursors->end()) {
-    idc_name = it->second;
-  }
-  return windows_proc_table_->LoadCursor(nullptr, idc_name);
 }
 
 FlutterWindowsView* FlutterWindowsEngine::GetViewFromTopLevelWindow(
@@ -961,7 +751,7 @@ void FlutterWindowsEngine::SendSystemLocales() {
   std::vector<FlutterLocale> flutter_locales;
   flutter_locales.reserve(languages.size());
   for (const auto& info : languages) {
-    flutter_locales.push_back(CovertToFlutterLocale(info));
+    flutter_locales.push_back(ConvertToFlutterLocale(info));
   }
   // Convert the locale list to the locale pointer list that must be provided.
   std::vector<const FlutterLocale*> flutter_locale_list;
@@ -1162,11 +952,11 @@ std::optional<LRESULT> FlutterWindowsEngine::ProcessExternalWindowMessage(
 
 void FlutterWindowsEngine::UpdateFlutterCursor(
     const std::string& cursor_name) const {
-  SetFlutterCursor(GetCursorByName(cursor_name));
+  cursor_provider_->UpdateCursor(cursor_name);
 }
 
 void FlutterWindowsEngine::SetFlutterCursor(HCURSOR cursor) const {
-  windows_proc_table_->SetCursor(cursor);
+  cursor_provider_->SetCursor(cursor);
 }
 
 void FlutterWindowsEngine::OnChannelUpdate(std::string name, bool listening) {

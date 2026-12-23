@@ -69,12 +69,18 @@ void KeyboardKeyHandler::AddDelegate(
 }
 
 void KeyboardKeyHandler::SyncModifiersIfNeeded(int modifiers_state) {
+  if (delegates_.empty()) {
+    return;
+  }
   // Only call SyncModifierIfNeeded on the key embedder handler.
   auto& key_embedder_handler = delegates_.front();
   key_embedder_handler->SyncModifiersIfNeeded(modifiers_state);
 }
 
 std::map<uint64_t, uint64_t> KeyboardKeyHandler::GetPressedState() {
+  if (delegates_.empty()) {
+    return {};
+  }
   // The embedder responder is the first element in delegates_.
   auto& key_embedder_handler = delegates_.front();
   return key_embedder_handler->GetPressedState();
@@ -87,6 +93,10 @@ void KeyboardKeyHandler::KeyboardHook(int key,
                                       bool extended,
                                       bool was_down,
                                       KeyEventCallback callback) {
+  if (delegates_.empty()) {
+    callback(false);
+    return;
+  }
   std::unique_ptr<PendingEvent> incoming = std::make_unique<PendingEvent>();
 
   uint64_t sequence_id = ++last_sequence_id_;

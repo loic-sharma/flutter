@@ -21,7 +21,7 @@ template <typename T>
 /// Returns a bool indicating whether the function was found.
 bool AssignProcAddress(HMODULE comBaseModule, const char* name, T*& outProc) {
   outProc = reinterpret_cast<T*>(GetProcAddress(comBaseModule, name));
-  return *outProc != nullptr;
+  return outProc != nullptr;
 }
 
 /// A helper class for abstracting various Windows DPI related functions across
@@ -87,7 +87,10 @@ UINT DpiHelper::GetDpiForWindow(HWND hwnd) {
   // or no |hwnd| is provided, fallback to a per monitor, system, or default
   // DPI.
   if (dpi_for_window_supported_ && hwnd != nullptr) {
-    return get_dpi_for_window_(hwnd);
+    UINT dpi = get_dpi_for_window_(hwnd);
+    if (dpi > 0) {
+      return dpi;
+    }
   }
 
   if (dpi_for_monitor_supported_) {
@@ -98,9 +101,12 @@ UINT DpiHelper::GetDpiForWindow(HWND hwnd) {
     return GetDpiForMonitor(monitor);
   }
   HDC hdc = GetDC(hwnd);
+  if (hdc == nullptr) {
+    return kDefaultDpi;
+  }
   UINT dpi = GetDeviceCaps(hdc, LOGPIXELSX);
   ReleaseDC(hwnd, hdc);
-  return dpi;
+  return dpi == 0 ? kDefaultDpi : dpi;
 }
 
 UINT DpiHelper::GetDpiForMonitor(HMONITOR monitor) {
@@ -112,7 +118,7 @@ UINT DpiHelper::GetDpiForMonitor(HMONITOR monitor) {
     UINT dpi_x = 0, dpi_y = 0;
     HRESULT result =
         get_dpi_for_monitor_(monitor, kEffectiveDpiMonitorType, &dpi_x, &dpi_y);
-    if (SUCCEEDED(result)) {
+    if (SUCCEEDED(result) && dpi_x > 0) {
       return dpi_x;
     }
   }

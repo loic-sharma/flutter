@@ -11,21 +11,23 @@ namespace flutter {
 
 WindowsProcTable::WindowsProcTable() {
   user32_ = fml::NativeLibrary::Create("user32.dll");
-  get_pointer_type_ =
-      user32_->ResolveFunction<GetPointerType_*>("GetPointerType");
-  get_pointer_info_ =
-      user32_->ResolveFunction<GetPointerInfo_*>("GetPointerInfo");
-  get_pointer_pen_info_ =
-      user32_->ResolveFunction<GetPointerPenInfo_*>("GetPointerPenInfo");
-  enable_non_client_dpi_scaling_ =
-      user32_->ResolveFunction<EnableNonClientDpiScaling_*>(
-          "EnableNonClientDpiScaling");
-  set_window_composition_attribute_ =
-      user32_->ResolveFunction<SetWindowCompositionAttribute_*>(
-          "SetWindowCompositionAttribute");
-  adjust_window_rect_ext_for_dpi_ =
-      user32_->ResolveFunction<AdjustWindowRectExForDpi_*>(
-          "AdjustWindowRectExForDpi");
+  if (user32_) {
+    get_pointer_type_ =
+        user32_->ResolveFunction<GetPointerType_*>("GetPointerType");
+    get_pointer_info_ =
+        user32_->ResolveFunction<GetPointerInfo_*>("GetPointerInfo");
+    get_pointer_pen_info_ =
+        user32_->ResolveFunction<GetPointerPenInfo_*>("GetPointerPenInfo");
+    enable_non_client_dpi_scaling_ =
+        user32_->ResolveFunction<EnableNonClientDpiScaling_*>(
+            "EnableNonClientDpiScaling");
+    set_window_composition_attribute_ =
+        user32_->ResolveFunction<SetWindowCompositionAttribute_*>(
+            "SetWindowCompositionAttribute");
+    adjust_window_rect_ext_for_dpi_ =
+        user32_->ResolveFunction<AdjustWindowRectExForDpi_*>(
+            "AdjustWindowRectExForDpi");
+  }
 }
 
 WindowsProcTable::~WindowsProcTable() {

@@ -379,6 +379,9 @@ void KeyboardKeyEmbedderHandler::SynchronizeCriticalToggledStates(
     int event_virtual_key,
     bool is_event_down,
     bool* event_key_can_be_repeat) {
+  if (!get_key_state_) {
+    return;
+  }
   //    NowState ---------------->  PreEventState --------------> TrueState
   //              Synchronization                      Event
   for (auto& kv : critical_keys_) {
@@ -432,9 +435,12 @@ void KeyboardKeyEmbedderHandler::SynchronizeCriticalToggledStates(
 
 void KeyboardKeyEmbedderHandler::SynchronizeCriticalPressedStates(
     int event_virtual_key,
-    int event_physical_key,
+    uint64_t event_physical_key,
     bool is_event_down,
     bool event_key_can_be_repeat) {
+  if (!get_key_state_) {
+    return;
+  }
   // During an incoming event, there might be a synthesized Flutter event for
   // each key of each pressing goal, followed by an eventual main Flutter
   // event.
@@ -585,13 +591,15 @@ void KeyboardKeyEmbedderHandler::InitCriticalKeys(
                               UINT virtual_key, bool extended,
                               bool check_pressed,
                               bool check_toggled) -> CriticalKey {
-    UINT scan_code = map_virtual_key_to_scan_code(virtual_key, extended);
+    UINT scan_code = map_virtual_key_to_scan_code
+                         ? map_virtual_key_to_scan_code(virtual_key, extended)
+                         : 0;
     return CriticalKey{
         .physical_key = GetPhysicalKey(scan_code, extended),
         .logical_key = GetLogicalKey(virtual_key, extended, scan_code),
         .check_pressed = check_pressed || check_toggled,
         .check_toggled = check_toggled,
-        .toggled_on = check_toggled
+        .toggled_on = (check_toggled && get_key_state_)
                           ? !!(get_key_state_(virtual_key) & kStateMaskToggled)
                           : false,
     };

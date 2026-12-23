@@ -6,11 +6,14 @@
 #include <vector>
 
 #include "flutter/shell/platform/windows/flutter_windows_view.h"
+#include "flutter/shell/platform/windows/host_window.h"
+#include "flutter/shell/platform/windows/host_window_positioning.h"
 #include "flutter/shell/platform/windows/testing/egl/mock_context.h"
 #include "flutter/shell/platform/windows/testing/egl/mock_manager.h"
 #include "flutter/shell/platform/windows/testing/egl/mock_window_surface.h"
 #include "flutter/shell/platform/windows/testing/engine_modifier.h"
 #include "flutter/shell/platform/windows/testing/flutter_windows_engine_builder.h"
+#include "flutter/shell/platform/windows/testing/mock_windows_proc_table.h"
 #include "flutter/shell/platform/windows/testing/windows_test.h"
 #include "flutter/shell/platform/windows/window_manager.h"
 #include "gmock/gmock.h"
@@ -1810,6 +1813,378 @@ TEST_F(WindowManagerTest, OnEngineShutdownDispatchesWmDestroyForSatellite) {
   EXPECT_NE(std::find(received_messages.begin(), received_messages.end(),
                       static_cast<UINT>(WM_DESTROY)),
             received_messages.end());
+}
+
+namespace {
+
+class TestHostWindow : public HostWindow {
+ public:
+  TestHostWindow(WindowManager* window_manager, FlutterWindowsEngine* engine)
+      : HostWindow(window_manager, engine) {}
+
+  static void CallFocusRootViewOf(HostWindow* window) {
+    FocusRootViewOf(window);
+  }
+};
+
+}  // namespace
+
+TEST_F(WindowManagerTest, HostWindowInitializesHandleNullAndFocusChecksNull) {
+  TestHostWindow uninitialized_window(nullptr, nullptr);
+  EXPECT_EQ(uninitialized_window.GetWindowHandle(), nullptr);
+  EXPECT_EQ(uninitialized_window.GetFlutterViewWindowHandle(), nullptr);
+
+  // Neither nullptr nor an uninitialized HostWindow without a view_controller_
+  // should dereference null pointers.
+  TestHostWindow::CallFocusRootViewOf(nullptr);
+  TestHostWindow::CallFocusRootViewOf(&uninitialized_window);
+}
+
+TEST_F(WindowManagerTest, HostWindowGetArchetypeIsPublic) {
+  IsolateScope isolate_scope(isolate());
+
+  const HWND regular_hwnd = CreateParentWindow();
+  ASSERT_NE(regular_hwnd, nullptr);
+  EXPECT_EQ(HostWindow::GetThisFromHandle(regular_hwnd)->GetArchetype(),
+            WindowArchetype::kRegular);
+
+  DialogWindowCreationRequest dialog_request{
+      .preferred_size = {.has_preferred_view_size = true,
+                         .preferred_view_width = 400,
+                         .preferred_view_height = 300},
+      .preferred_constraints = {.has_view_constraints = false},
+      .title = L"Dialog",
+      .parent_or_null = nullptr};
+  const HWND dialog_hwnd =
+      InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(
+          engine_id(), InternalFlutterWindows_WindowManager_CreateDialogWindow(
+                           engine_id(), &dialog_request));
+  ASSERT_NE(dialog_hwnd, nullptr);
+  EXPECT_EQ(HostWindow::GetThisFromHandle(dialog_hwnd)->GetArchetype(),
+            WindowArchetype::kDialog);
+
+  TooltipWindowCreationRequest tooltip_request{
+      .preferred_constraints = {.has_view_constraints = true,
+                                .view_min_width = 50,
+                                .view_min_height = 30,
+                                .view_max_width = 200,
+                                .view_max_height = 100},
+      .parent = regular_hwnd,
+      .get_position_callback = OffsetPositionCallback};
+  const HWND tooltip_hwnd =
+      InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(
+          engine_id(), InternalFlutterWindows_WindowManager_CreateTooltipWindow(
+                           engine_id(), &tooltip_request));
+  ASSERT_NE(tooltip_hwnd, nullptr);
+  EXPECT_EQ(HostWindow::GetThisFromHandle(tooltip_hwnd)->GetArchetype(),
+            WindowArchetype::kTooltip);
+
+  PopupWindowCreationRequest popup_request{
+      .preferred_constraints = {.has_view_constraints = true,
+                                .view_min_width = 50,
+                                .view_min_height = 30,
+                                .view_max_width = 200,
+                                .view_max_height = 100},
+      .parent = regular_hwnd,
+      .get_position_callback = OffsetPositionCallback};
+  const HWND popup_hwnd =
+      InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(
+          engine_id(), InternalFlutterWindows_WindowManager_CreatePopupWindow(
+                           engine_id(), &popup_request));
+  ASSERT_NE(popup_hwnd, nullptr);
+  EXPECT_EQ(HostWindow::GetThisFromHandle(popup_hwnd)->GetArchetype(),
+            WindowArchetype::kPopup);
+
+  SatelliteWindowCreationRequest satellite_request =
+      SatelliteCreationRequest(regular_hwnd, OffsetPositionCallback);
+  const HWND satellite_hwnd =
+      InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(
+          engine_id(),
+          InternalFlutterWindows_WindowManager_CreateSatelliteWindow(
+              engine_id(), &satellite_request));
+  ASSERT_NE(satellite_hwnd, nullptr);
+  EXPECT_EQ(HostWindow::GetThisFromHandle(satellite_hwnd)->GetArchetype(),
+            WindowArchetype::kSatellite);
+}
+
+TEST_F(WindowManagerTest, UpdateTooltipPositionGuardsInvalidAndWrongArchetype) {
+  IsolateScope isolate_scope(isolate());
+
+  const HWND regular_hwnd = CreateParentWindow();
+  ASSERT_NE(regular_hwnd, nullptr);
+
+  static int tooltip_callback_count = 0;
+  tooltip_callback_count = 0;
+  auto tooltip_callback =
+      [](const WindowSize& child_size, const WindowRect& parent_rect,
+         const WindowRect& display_rect, WindowRect& output_rect) {
+        tooltip_callback_count++;
+        output_rect.left = parent_rect.left + 15;
+        output_rect.top = parent_rect.top + 25;
+        output_rect.width = child_size.width;
+        output_rect.height = child_size.height;
+      };
+
+  PopupWindowCreationRequest popup_request{
+      .preferred_constraints = {.has_view_constraints = true,
+                                .view_min_width = 80,
+                                .view_min_height = 40,
+                                .view_max_width = 200,
+                                .view_max_height = 100},
+      .parent = regular_hwnd,
+      .get_position_callback = OffsetPositionCallback};
+  const HWND popup_hwnd =
+      InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(
+          engine_id(), InternalFlutterWindows_WindowManager_CreatePopupWindow(
+                           engine_id(), &popup_request));
+  ASSERT_NE(popup_hwnd, nullptr);
+
+  TooltipWindowCreationRequest tooltip_request{
+      .preferred_constraints = {.has_view_constraints = true,
+                                .view_min_width = 80,
+                                .view_min_height = 40,
+                                .view_max_width = 200,
+                                .view_max_height = 100},
+      .parent = regular_hwnd,
+      .get_position_callback = tooltip_callback};
+  const HWND tooltip_hwnd =
+      InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(
+          engine_id(), InternalFlutterWindows_WindowManager_CreateTooltipWindow(
+                           engine_id(), &tooltip_request));
+  ASSERT_NE(tooltip_hwnd, nullptr);
+
+  // Null, non-tooltip regular, and popup HWNDs must be safely ignored.
+  InternalFlutterWindows_WindowManager_UpdateTooltipPosition(nullptr);
+  InternalFlutterWindows_WindowManager_UpdateTooltipPosition(regular_hwnd);
+  InternalFlutterWindows_WindowManager_UpdateTooltipPosition(popup_hwnd);
+  EXPECT_EQ(tooltip_callback_count, 0);
+
+  // Valid tooltip HWND dispatches UpdatePosition().
+  InternalFlutterWindows_WindowManager_UpdateTooltipPosition(tooltip_hwnd);
+  EXPECT_EQ(tooltip_callback_count, 1);
+}
+
+TEST_F(WindowManagerTest, UpdatePopupPositionGuardsInvalidAndWrongArchetype) {
+  IsolateScope isolate_scope(isolate());
+
+  const HWND regular_hwnd = CreateParentWindow();
+  ASSERT_NE(regular_hwnd, nullptr);
+
+  static int popup_callback_count = 0;
+  popup_callback_count = 0;
+  auto popup_callback =
+      [](const WindowSize& child_size, const WindowRect& parent_rect,
+         const WindowRect& display_rect, WindowRect& output_rect) {
+        popup_callback_count++;
+        output_rect.left = parent_rect.left + 12;
+        output_rect.top = parent_rect.top + 18;
+        output_rect.width = child_size.width;
+        output_rect.height = child_size.height;
+      };
+
+  TooltipWindowCreationRequest tooltip_request{
+      .preferred_constraints = {.has_view_constraints = true,
+                                .view_min_width = 80,
+                                .view_min_height = 40,
+                                .view_max_width = 200,
+                                .view_max_height = 100},
+      .parent = regular_hwnd,
+      .get_position_callback = OffsetPositionCallback};
+  const HWND tooltip_hwnd =
+      InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(
+          engine_id(), InternalFlutterWindows_WindowManager_CreateTooltipWindow(
+                           engine_id(), &tooltip_request));
+  ASSERT_NE(tooltip_hwnd, nullptr);
+
+  PopupWindowCreationRequest popup_request{
+      .preferred_constraints = {.has_view_constraints = true,
+                                .view_min_width = 80,
+                                .view_min_height = 40,
+                                .view_max_width = 200,
+                                .view_max_height = 100},
+      .parent = regular_hwnd,
+      .get_position_callback = popup_callback};
+  const HWND popup_hwnd =
+      InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(
+          engine_id(), InternalFlutterWindows_WindowManager_CreatePopupWindow(
+                           engine_id(), &popup_request));
+  ASSERT_NE(popup_hwnd, nullptr);
+
+  // Null, non-popup regular, and tooltip HWNDs must be safely ignored.
+  InternalFlutterWindows_WindowManager_UpdatePopupPosition(nullptr);
+  InternalFlutterWindows_WindowManager_UpdatePopupPosition(regular_hwnd);
+  InternalFlutterWindows_WindowManager_UpdatePopupPosition(tooltip_hwnd);
+  EXPECT_EQ(popup_callback_count, 0);
+
+  // Valid popup HWND dispatches UpdatePosition().
+  InternalFlutterWindows_WindowManager_UpdatePopupPosition(popup_hwnd);
+  EXPECT_EQ(popup_callback_count, 1);
+}
+
+TEST_F(WindowManagerTest, NullRequestFfiCallsAreSafe) {
+  IsolateScope isolate_scope(isolate());
+
+  const HWND regular_hwnd = CreateParentWindow();
+  ASSERT_NE(regular_hwnd, nullptr);
+
+  InternalFlutterWindows_WindowManager_Initialize(engine_id(), nullptr);
+  EXPECT_EQ(InternalFlutterWindows_WindowManager_CreateRegularWindow(
+                engine_id(), nullptr),
+            -1);
+  EXPECT_EQ(InternalFlutterWindows_WindowManager_CreateDialogWindow(engine_id(),
+                                                                    nullptr),
+            -1);
+  EXPECT_EQ(InternalFlutterWindows_WindowManager_CreateTooltipWindow(
+                engine_id(), nullptr),
+            -1);
+  EXPECT_EQ(InternalFlutterWindows_WindowManager_CreatePopupWindow(engine_id(),
+                                                                   nullptr),
+            -1);
+  EXPECT_EQ(InternalFlutterWindows_WindowManager_CreateSatelliteWindow(
+                engine_id(), nullptr),
+            -1);
+
+  InternalFlutterWindows_WindowManager_SetWindowSize(regular_hwnd, nullptr);
+  InternalFlutterWindows_WindowManager_SetWindowConstraints(regular_hwnd,
+                                                            nullptr);
+  InternalFlutterWindows_WindowManager_SetFullscreen(regular_hwnd, nullptr);
+  EXPECT_FALSE(InternalFlutterWindows_WindowManager_GetFullscreen(nullptr));
+
+  ActualWindowSize invalid_size =
+      InternalFlutterWindows_WindowManager_GetWindowContentSize(nullptr);
+  EXPECT_EQ(invalid_size.width, 0.0);
+  EXPECT_EQ(invalid_size.height, 0.0);
+}
+
+TEST_F(WindowManagerTest, HostWindowPositioningComputesClientScreenRect) {
+  IsolateScope isolate_scope(isolate());
+
+  const HWND parent_hwnd = CreateParentWindow();
+  ASSERT_NE(parent_hwnd, nullptr);
+  SetWindowPos(parent_hwnd, nullptr, 150, 120, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+
+  RECT client_rect = {};
+  ASSERT_TRUE(GetClientRect(parent_hwnd, &client_rect));
+  POINT expected_top_left = {client_rect.left, client_rect.top};
+  ASSERT_TRUE(ClientToScreen(parent_hwnd, &expected_top_left));
+
+  WindowRect screen_rect =
+      HostWindowPositioning::GetParentClientScreenRect(parent_hwnd);
+  EXPECT_EQ(screen_rect.left, expected_top_left.x);
+  EXPECT_EQ(screen_rect.top, expected_top_left.y);
+  EXPECT_EQ(screen_rect.width, client_rect.right - client_rect.left);
+  EXPECT_EQ(screen_rect.height, client_rect.bottom - client_rect.top);
+
+  WindowRect work_area = {0, 0, 1920, 1080};
+  EXPECT_FALSE(
+      HostWindowPositioning::ComputeWindowPosition(
+          parent_hwnd, WindowSize{120, 80}, work_area, isolate(), nullptr)
+          .has_value());
+
+  std::optional<WindowRect> computed =
+      HostWindowPositioning::ComputeWindowPosition(
+          parent_hwnd, WindowSize{120, 80}, work_area, isolate(),
+          OffsetPositionCallback);
+  ASSERT_TRUE(computed.has_value());
+  EXPECT_EQ(computed->left, expected_top_left.x + 20);
+  EXPECT_EQ(computed->top, expected_top_left.y + 30);
+  EXPECT_EQ(computed->width, 120);
+  EXPECT_EQ(computed->height, 80);
+}
+
+TEST_F(WindowManagerTest, CreateDialogWithHiddenStaticOwnerCentersSafely) {
+  IsolateScope isolate_scope(isolate());
+
+  // A plain non-DWM / unshown Win32 STATIC owner exercises the GetWindowRect
+  // fallback when DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS) fails.
+  HWND static_owner =
+      CreateWindowEx(0, L"STATIC", L"Owner", WS_OVERLAPPEDWINDOW, 300, 200, 400,
+                     300, nullptr, nullptr, GetModuleHandle(nullptr), nullptr);
+  ASSERT_NE(static_owner, nullptr);
+
+  DialogWindowCreationRequest creation_request{
+      .preferred_size = {.has_preferred_view_size = true,
+                         .preferred_view_width = 200,
+                         .preferred_view_height = 150},
+      .preferred_constraints = {.has_view_constraints = false},
+      .title = L"Centered Dialog",
+      .parent_or_null = static_owner};
+
+  const int64_t view_id =
+      InternalFlutterWindows_WindowManager_CreateDialogWindow(
+          engine_id(), &creation_request);
+  EXPECT_GE(view_id, 1);
+
+  const HWND dialog_hwnd =
+      InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(engine_id(),
+                                                                   view_id);
+  EXPECT_NE(dialog_hwnd, nullptr);
+  DestroyWindow(dialog_hwnd);
+  DestroyWindow(static_owner);
+}
+
+TEST_F(WindowsTest,
+       SetFullscreenWithGetMonitorInfoFailureLeavesWindowUnchanged) {
+  auto mock_win32 = std::make_shared<NiceMock<MockWindowsProcTable>>();
+  EXPECT_CALL(*mock_win32, GetMonitorInfoW(::testing::_, ::testing::_))
+      .WillRepeatedly(Return(FALSE));
+
+  auto& context = GetContext();
+  FlutterWindowsEngineBuilder builder(context);
+  builder.SetWindowsProcTable(mock_win32);
+  ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+  std::unique_ptr<FlutterWindowsEngine> engine = builder.Build();
+  ASSERT_TRUE(engine);
+  engine->SetRootIsolateCreateCallback(context.GetRootIsolateCallback());
+  ASSERT_TRUE(engine->Run("testWindowController"));
+
+  std::optional<flutter::Isolate> local_isolate;
+  bool signalled = false;
+  context.AddFfiNativeFunction("Signal", CREATE_FFI_LAMBDA([&]() {
+                                 local_isolate = flutter::Isolate::Current();
+                                 signalled = true;
+                               }));
+  while (!signalled) {
+    engine->task_runner()->ProcessTasks();
+  }
+
+  auto egl_manager = std::make_unique<NiceMock<egl::MockManager>>();
+  NiceMock<egl::MockContext> mock_egl_context;
+  ON_CALL(*egl_manager, CreateWindowSurface)
+      .WillByDefault(
+          [](HWND, size_t, size_t) { return CreateMockWindowSurface(); });
+  ON_CALL(*egl_manager, render_context)
+      .WillByDefault(Return(&mock_egl_context));
+  ON_CALL(mock_egl_context, ClearCurrent).WillByDefault(Return(true));
+  ON_CALL(mock_egl_context, MakeCurrent).WillByDefault(Return(true));
+  EngineModifier{engine.get()}.SetEGLManager(std::move(egl_manager));
+
+  {
+    IsolateScope isolate_scope(*local_isolate);
+    int64_t engine_id = reinterpret_cast<int64_t>(engine.get());
+    RegularWindowCreationRequest creation_request{
+        .preferred_size = {.has_preferred_view_size = true,
+                           .preferred_view_width = 800,
+                           .preferred_view_height = 600}};
+    const int64_t view_id =
+        InternalFlutterWindows_WindowManager_CreateRegularWindow(
+            engine_id, &creation_request);
+    const HWND window_handle =
+        InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(engine_id,
+                                                                     view_id);
+    ASSERT_NE(window_handle, nullptr);
+
+    const LONG style_before = GetWindowLong(window_handle, GWL_STYLE);
+    FullscreenRequest request{.fullscreen = true, .has_display_id = false};
+    InternalFlutterWindows_WindowManager_SetFullscreen(window_handle, &request);
+
+    EXPECT_FALSE(
+        InternalFlutterWindows_WindowManager_GetFullscreen(window_handle));
+    EXPECT_EQ(GetWindowLong(window_handle, GWL_STYLE), style_before);
+  }
+
+  engine->Stop();
 }
 
 }  // namespace testing

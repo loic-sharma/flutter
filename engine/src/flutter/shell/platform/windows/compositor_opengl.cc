@@ -259,7 +259,7 @@ bool CompositorOpenGL::Initialize() {
   FML_DCHECK(!is_initialized_);
 
   egl::Manager* manager = engine_->egl_manager();
-  if (!manager) {
+  if (!manager || !manager->render_context()) {
     return false;
   }
 
@@ -270,6 +270,7 @@ bool CompositorOpenGL::Initialize() {
   gl_ = std::make_unique<impeller::ProcTableGLES>(resolver_);
   if (!gl_->IsValid()) {
     gl_.reset();
+    manager->render_context()->ClearCurrent();
     return false;
   }
 
@@ -290,6 +291,8 @@ bool CompositorOpenGL::Initialize() {
   if (!gl_->BlitFramebuffer.IsAvailable() &&
       !gl_->BlitFramebufferANGLE.IsAvailable()) {
     FML_LOG(ERROR) << "Unable to find OpenGL blit framebuffer procedure.";
+    gl_.reset();
+    manager->render_context()->ClearCurrent();
     return false;
   }
 

@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <cstdint>
+
 #include "flutter/fml/synchronization/waitable_event.h"
 #include "flutter/shell/platform/embedder/test_utils/proc_table_replacement.h"
 #include "flutter/shell/platform/windows/egl/proc_table.h"
@@ -341,6 +343,143 @@ TEST(FlutterWindowsTextureRegistrarTest,
   fml::AutoResetWaitableEvent latch;
   registrar.UnregisterTexture(1234, [&]() { latch.Signal(); });
   latch.Wait();
+}
+
+TEST(FlutterWindowsTextureRegistrarTest, RegisterNullAndInvalidTextures) {
+  std::unique_ptr<FlutterWindowsEngine> engine = GetTestEngine();
+  auto gl = std::make_shared<egl::MockProcTable>();
+  FlutterWindowsTextureRegistrar registrar(engine.get(), gl);
+
+  EXPECT_EQ(registrar.RegisterTexture(nullptr), -1);
+
+  FlutterDesktopTextureInfo pixel_info = {};
+  pixel_info.type = kFlutterDesktopPixelBufferTexture;
+  pixel_info.pixel_buffer_config.callback = nullptr;
+  EXPECT_EQ(registrar.RegisterTexture(&pixel_info), -1);
+
+  FlutterDesktopTextureInfo gpu_info = {};
+  gpu_info.type = kFlutterDesktopGpuSurfaceTexture;
+  gpu_info.gpu_surface_config.struct_size =
+      sizeof(FlutterDesktopGpuSurfaceTextureConfig);
+  gpu_info.gpu_surface_config.type = kFlutterDesktopGpuSurfaceTypeNone;
+  EXPECT_EQ(registrar.RegisterTexture(&gpu_info), -1);
+
+  gpu_info.gpu_surface_config.type =
+      kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle;
+  gpu_info.gpu_surface_config.callback = nullptr;
+  EXPECT_EQ(registrar.RegisterTexture(&gpu_info), -1);
+}
+
+TEST(FlutterWindowsTextureRegistrarTest,
+     PopulateD3dTextureNullDescriptorThenReuseSameHandle) {
+  std::unique_ptr<FlutterWindowsEngine> engine = GetTestEngine();
+  auto gl = std::make_shared<egl::MockProcTable>();
+  FlutterWindowsTextureRegistrar registrar(engine.get(), gl);
+
+  UINT width = 100;
+  UINT height = 100;
+  auto d3d_texture = CreateD3dTexture(engine.get(), width, height);
+  EXPECT_TRUE(d3d_texture);
+
+  ComPtr<IDXGIResource> shared_resource;
+  EXPECT_TRUE(SUCCEEDED(d3d_texture.As(&shared_resource)));
+
+  HANDLE shared_handle;
+  EXPECT_TRUE(SUCCEEDED(shared_resource->GetSharedHandle(&shared_handle)));
+
+  struct CallbackState {
+    FlutterDesktopGpuSurfaceDescriptor descriptor = {};
+    bool return_null = false;
+  } state;
+  state.descriptor.struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
+  state.descriptor.handle = shared_handle;
+  state.descriptor.width = state.descriptor.visible_width = width;
+  state.descriptor.height = state.descriptor.visible_height = height;
+
+  FlutterDesktopTextureInfo texture_info = {};
+  texture_info.type = kFlutterDesktopGpuSurfaceTexture;
+  texture_info.gpu_surface_config.struct_size =
+      sizeof(FlutterDesktopGpuSurfaceTextureConfig);
+  texture_info.gpu_surface_config.type =
+      kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle;
+  texture_info.gpu_surface_config.user_data = &state;
+  texture_info.gpu_surface_config.callback =
+      [](size_t width, size_t height,
+         void* user_data) -> const FlutterDesktopGpuSurfaceDescriptor* {
+    auto* state = reinterpret_cast<CallbackState*>(user_data);
+    return state->return_null ? nullptr : &state->descriptor;
+  };
+
+  auto texture_id = registrar.RegisterTexture(&texture_info);
+  ASSERT_NE(texture_id, -1);
+
+  EXPECT_CALL(*gl.get(), GenTextures(1, _))
+      .Times(1)
+      .WillOnce([](GLsizei n, GLuint* textures) { textures[0] = 1; });
+  EXPECT_CALL(*gl.get(), BindTexture).Times(2);
+  EXPECT_CALL(*gl.get(), TexParameteri).Times(AtLeast(1));
+  EXPECT_CALL(*gl.get(), DeleteTextures(1, _)).Times(1);
+
+  FlutterOpenGLTexture flutter_texture = {};
+  EXPECT_TRUE(
+      registrar.PopulateTexture(texture_id, width, height, &flutter_texture));
+
+  // Returning nullptr releases the surface and clears last_surface_handle_.
+  state.return_null = true;
+  EXPECT_FALSE(
+      registrar.PopulateTexture(texture_id, width, height, &flutter_texture));
+
+  // Reusing the exact same handle must rebind and succeed.
+  state.return_null = false;
+  EXPECT_TRUE(
+      registrar.PopulateTexture(texture_id, width, height, &flutter_texture));
+}
+
+TEST(FlutterWindowsTextureRegistrarTest,
+     PopulateD3dTextureInvalidHandleReturnsFalse) {
+  std::unique_ptr<FlutterWindowsEngine> engine = GetTestEngine();
+  auto gl = std::make_shared<egl::MockProcTable>();
+  FlutterWindowsTextureRegistrar registrar(engine.get(), gl);
+
+  bool release_callback_called = false;
+  FlutterDesktopGpuSurfaceDescriptor surface_descriptor = {};
+  surface_descriptor.struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
+  surface_descriptor.handle =
+      reinterpret_cast<HANDLE>(static_cast<uintptr_t>(0x1234));
+  surface_descriptor.width = surface_descriptor.visible_width = 64;
+  surface_descriptor.height = surface_descriptor.visible_height = 64;
+  surface_descriptor.release_context = &release_callback_called;
+  surface_descriptor.release_callback = [](void* release_context) {
+    *reinterpret_cast<bool*>(release_context) = true;
+  };
+
+  FlutterDesktopTextureInfo texture_info = {};
+  texture_info.type = kFlutterDesktopGpuSurfaceTexture;
+  texture_info.gpu_surface_config.struct_size =
+      sizeof(FlutterDesktopGpuSurfaceTextureConfig);
+  texture_info.gpu_surface_config.type =
+      kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle;
+  texture_info.gpu_surface_config.user_data = &surface_descriptor;
+  texture_info.gpu_surface_config.callback =
+      [](size_t width, size_t height,
+         void* user_data) -> const FlutterDesktopGpuSurfaceDescriptor* {
+    return reinterpret_cast<const FlutterDesktopGpuSurfaceDescriptor*>(
+        user_data);
+  };
+
+  auto texture_id = registrar.RegisterTexture(&texture_info);
+  ASSERT_NE(texture_id, -1);
+
+  EXPECT_CALL(*gl.get(), GenTextures(1, _))
+      .Times(1)
+      .WillOnce([](GLsizei n, GLuint* textures) { textures[0] = 1; });
+  EXPECT_CALL(*gl.get(), BindTexture).Times(1);
+  EXPECT_CALL(*gl.get(), TexParameteri).Times(AtLeast(1));
+  EXPECT_CALL(*gl.get(), DeleteTextures(1, _)).Times(1);
+
+  FlutterOpenGLTexture flutter_texture = {};
+  EXPECT_FALSE(registrar.PopulateTexture(texture_id, 64, 64, &flutter_texture));
+  EXPECT_TRUE(release_callback_called);
 }
 
 }  // namespace testing

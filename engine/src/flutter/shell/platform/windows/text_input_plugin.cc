@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <sstream>
 
 #include "flutter/fml/string_conversion.h"
 #include "flutter/shell/platform/common/json_method_codec.h"
@@ -64,6 +65,62 @@ static constexpr char kInternalConsistencyError[] =
 static constexpr char kInputActionNewline[] = "TextInputAction.newline";
 
 namespace flutter {
+
+namespace {
+
+bool GetIntMember(const rapidjson::Value& obj, const char* key, int* out) {
+  auto itr = obj.FindMember(key);
+  if (itr == obj.MemberEnd() || !itr->value.IsInt()) {
+    return false;
+  }
+  *out = itr->value.GetInt();
+  return true;
+}
+
+bool GetNumberMember(const rapidjson::Value& obj,
+                     const char* key,
+                     double* out) {
+  auto itr = obj.FindMember(key);
+  if (itr == obj.MemberEnd() || !itr->value.IsNumber()) {
+    return false;
+  }
+  *out = itr->value.GetDouble();
+  return true;
+}
+
+FlutterWindowsView* GetActiveViewOrError(
+    FlutterWindowsEngine* engine,
+    FlutterViewId view_id,
+    flutter::MethodResult<rapidjson::Document>* result) {
+  FlutterWindowsView* view = engine->view(view_id);
+  if (view == nullptr) {
+    std::stringstream ss;
+    ss << "Text input is not available because view with view_id=" << view_id
+       << " cannot be found";
+    result->Error(kInternalConsistencyError, ss.str());
+    return nullptr;
+  }
+  return view;
+}
+
+void PopulateSelectionAndComposingFields(
+    const TextInputModel& model,
+    rapidjson::Value* target,
+    rapidjson::Document::AllocatorType& allocator) {
+  TextRange selection = model.selection();
+  target->AddMember(kSelectionAffinityKey, kAffinityDownstream, allocator);
+  target->AddMember(kSelectionBaseKey, selection.base(), allocator);
+  target->AddMember(kSelectionExtentKey, selection.extent(), allocator);
+  target->AddMember(kSelectionIsDirectionalKey, false, allocator);
+
+  int composing_base = model.composing() ? model.composing_range().base() : -1;
+  int composing_extent =
+      model.composing() ? model.composing_range().extent() : -1;
+  target->AddMember(kComposingBaseKey, composing_base, allocator);
+  target->AddMember(kComposingExtentKey, composing_extent, allocator);
+}
+
+}  // namespace
 
 void TextInputPlugin::TextHook(const std::u16string& text) {
   if (active_model_ == nullptr) {
@@ -130,7 +187,6 @@ void TextInputPlugin::ComposeBeginHook() {
   active_model_->BeginComposing();
   if (enable_delta_model) {
     std::string text = active_model_->GetText();
-    TextRange selection = active_model_->selection();
     TextEditingDelta delta = TextEditingDelta(text);
     SendStateUpdateWithDelta(*active_model_, &delta);
   } else {
@@ -142,11 +198,6 @@ void TextInputPlugin::ComposeCommitHook() {
   if (active_model_ == nullptr) {
     return;
   }
-  std::string text_before_change = active_model_->GetText();
-  TextRange selection_before_change = active_model_->selection();
-  TextRange composing_before_change = active_model_->composing_range();
-  std::string composing_text_before_change = text_before_change.substr(
-      composing_before_change.start(), composing_before_change.length());
   active_model_->CommitComposing();
 
   // We do not trigger SendStateUpdate here.
@@ -177,8 +228,6 @@ void TextInputPlugin::ComposeEndHook() {
   if (active_model_ == nullptr) {
     return;
   }
-  std::string text_before_change = active_model_->GetText();
-  TextRange selection_before_change = active_model_->selection();
   active_model_->CommitComposing();
   active_model_->EndComposing();
   if (enable_delta_model) {
@@ -210,7 +259,6 @@ void TextInputPlugin::ComposeChangeHook(const std::u16string& text,
   TextRange composing_before_change = active_model_->composing_range();
   active_model_->AddText(text);
   active_model_->UpdateComposingText(text, TextRange(cursor_pos, cursor_pos));
-  std::string text_after_change = active_model_->GetText();
   if (enable_delta_model) {
     TextEditingDelta delta = TextEditingDelta(
         fml::Utf8ToUtf16(text_before_change), composing_before_change, text);
@@ -225,196 +273,235 @@ void TextInputPlugin::HandleMethodCall(
     std::unique_ptr<flutter::MethodResult<rapidjson::Document>> result) {
   const std::string& method = method_call.method_name();
 
+  bool succeeded = true;
   if (method.compare(kShowMethod) == 0 || method.compare(kHideMethod) == 0) {
     // These methods are no-ops.
   } else if (method.compare(kClearClientMethod) == 0) {
-    FlutterWindowsView* view = engine_->view(view_id_);
-    if (view == nullptr) {
-      std::stringstream ss;
-      ss << "Text input is not available because view with view_id=" << view_id_
-         << " cannot be found";
-      result->Error(kInternalConsistencyError, ss.str());
-      return;
-    }
-    if (active_model_ != nullptr && active_model_->composing()) {
-      active_model_->CommitComposing();
-      active_model_->EndComposing();
-      SendStateUpdate(*active_model_);
-    }
-    view->OnResetImeComposing();
-    active_model_ = nullptr;
+    succeeded = HandleClearClient(result.get());
   } else if (method.compare(kSetClientMethod) == 0) {
-    if (!method_call.arguments() || method_call.arguments()->IsNull()) {
-      result->Error(kBadArgumentError, "Method invoked without args");
-      return;
-    }
-    const rapidjson::Document& args = *method_call.arguments();
-
-    const rapidjson::Value& client_id_json = args[0];
-    const rapidjson::Value& client_config = args[1];
-    if (client_id_json.IsNull()) {
-      result->Error(kBadArgumentError, "Could not set client, ID is null.");
-      return;
-    }
-    if (client_config.IsNull()) {
-      result->Error(kBadArgumentError,
-                    "Could not set client, missing arguments.");
-      return;
-    }
-    client_id_ = client_id_json.GetInt();
-    auto enable_delta_model_json = client_config.FindMember(kEnableDeltaModel);
-    if (enable_delta_model_json != client_config.MemberEnd() &&
-        enable_delta_model_json->value.IsBool()) {
-      enable_delta_model = enable_delta_model_json->value.GetBool();
-    }
-    auto view_id_json = client_config.FindMember(kViewId);
-    if (view_id_json != client_config.MemberEnd() &&
-        view_id_json->value.IsInt()) {
-      view_id_ = view_id_json->value.GetInt();
-    } else {
-      result->Error(kBadArgumentError,
-                    "Could not set client, view ID is null.");
-      return;
-    }
-    input_action_ = "";
-    auto input_action_json = client_config.FindMember(kTextInputAction);
-    if (input_action_json != client_config.MemberEnd() &&
-        input_action_json->value.IsString()) {
-      input_action_ = input_action_json->value.GetString();
-    }
-    input_type_ = "";
-    auto input_type_info_json = client_config.FindMember(kTextInputType);
-    if (input_type_info_json != client_config.MemberEnd() &&
-        input_type_info_json->value.IsObject()) {
-      auto input_type_json =
-          input_type_info_json->value.FindMember(kTextInputTypeName);
-      if (input_type_json != input_type_info_json->value.MemberEnd() &&
-          input_type_json->value.IsString()) {
-        input_type_ = input_type_json->value.GetString();
-      }
-    }
-    active_model_ = std::make_unique<TextInputModel>();
+    succeeded = HandleSetClient(method_call.arguments(), result.get());
   } else if (method.compare(kSetEditingStateMethod) == 0) {
-    if (!method_call.arguments() || method_call.arguments()->IsNull()) {
-      result->Error(kBadArgumentError, "Method invoked without args");
-      return;
-    }
-    const rapidjson::Document& args = *method_call.arguments();
-
-    if (active_model_ == nullptr) {
-      result->Error(
-          kInternalConsistencyError,
-          "Set editing state has been invoked, but no client is set.");
-      return;
-    }
-    auto text = args.FindMember(kTextKey);
-    if (text == args.MemberEnd() || text->value.IsNull()) {
-      result->Error(kBadArgumentError,
-                    "Set editing state has been invoked, but without text.");
-      return;
-    }
-    auto base = args.FindMember(kSelectionBaseKey);
-    auto extent = args.FindMember(kSelectionExtentKey);
-    if (base == args.MemberEnd() || base->value.IsNull() ||
-        extent == args.MemberEnd() || extent->value.IsNull()) {
-      result->Error(kInternalConsistencyError,
-                    "Selection base/extent values invalid.");
-      return;
-    }
-    // Flutter uses -1/-1 for invalid; translate that to 0/0 for the model.
-    int selection_base = base->value.GetInt();
-    int selection_extent = extent->value.GetInt();
-    if (selection_base == -1 && selection_extent == -1) {
-      selection_base = selection_extent = 0;
-    }
-    base = args.FindMember(kComposingBaseKey);
-    extent = args.FindMember(kComposingExtentKey);
-    if (base == args.MemberEnd() || base->value.IsNull() ||
-        extent == args.MemberEnd() || extent->value.IsNull()) {
-      result->Error(kInternalConsistencyError,
-                    "Composing base/extent values invalid.");
-      return;
-    }
-    int composing_base = base->value.GetInt();
-    int composing_extent = extent->value.GetInt();
-    if (composing_base == -1 && composing_extent == -1) {
-      composing_base = composing_extent = 0;
-    }
-
-    active_model_->SetText(text->value.GetString(),
-                           TextRange(selection_base, selection_extent),
-                           TextRange(composing_base, composing_extent));
+    succeeded = HandleSetEditingState(method_call.arguments(), result.get());
   } else if (method.compare(kSetMarkedTextRect) == 0) {
-    FlutterWindowsView* view = engine_->view(view_id_);
-    if (view == nullptr) {
-      std::stringstream ss;
-      ss << "Text input is not available because view with view_id=" << view_id_
-         << " cannot be found";
-      result->Error(kInternalConsistencyError, ss.str());
-      return;
-    }
-    if (!method_call.arguments() || method_call.arguments()->IsNull()) {
-      result->Error(kBadArgumentError, "Method invoked without args");
-      return;
-    }
-    const rapidjson::Document& args = *method_call.arguments();
-    auto x = args.FindMember(kXKey);
-    auto y = args.FindMember(kYKey);
-    auto width = args.FindMember(kWidthKey);
-    auto height = args.FindMember(kHeightKey);
-    if (x == args.MemberEnd() || x->value.IsNull() ||          //
-        y == args.MemberEnd() || y->value.IsNull() ||          //
-        width == args.MemberEnd() || width->value.IsNull() ||  //
-        height == args.MemberEnd() || height->value.IsNull()) {
-      result->Error(kInternalConsistencyError,
-                    "Composing rect values invalid.");
-      return;
-    }
-    composing_rect_ = {{x->value.GetDouble(), y->value.GetDouble()},
-                       {width->value.GetDouble(), height->value.GetDouble()}};
-
-    Rect transformed_rect = GetCursorRect();
-    view->OnCursorRectUpdated(transformed_rect);
+    succeeded = HandleSetMarkedTextRect(method_call.arguments(), result.get());
   } else if (method.compare(kSetEditableSizeAndTransform) == 0) {
-    FlutterWindowsView* view = engine_->view(view_id_);
-    if (view == nullptr) {
-      std::stringstream ss;
-      ss << "Text input is not available because view with view_id=" << view_id_
-         << " cannot be found";
-      result->Error(kInternalConsistencyError, ss.str());
-      return;
-    }
-    if (!method_call.arguments() || method_call.arguments()->IsNull()) {
-      result->Error(kBadArgumentError, "Method invoked without args");
-      return;
-    }
-    const rapidjson::Document& args = *method_call.arguments();
-    auto transform = args.FindMember(kTransformKey);
-    if (transform == args.MemberEnd() || transform->value.IsNull() ||
-        !transform->value.IsArray() || transform->value.Size() != 16) {
-      result->Error(kInternalConsistencyError,
-                    "EditableText transform invalid.");
-      return;
-    }
-    size_t i = 0;
-    for (auto& entry : transform->value.GetArray()) {
-      if (entry.IsNull()) {
-        result->Error(kInternalConsistencyError,
-                      "EditableText transform contains null value.");
-        return;
-      }
-      editabletext_transform_[i / 4][i % 4] = entry.GetDouble();
-      ++i;
-    }
-    Rect transformed_rect = GetCursorRect();
-    view->OnCursorRectUpdated(transformed_rect);
+    succeeded = HandleSetEditableSizeAndTransform(method_call.arguments(),
+                                                  result.get());
   } else {
     result->NotImplemented();
     return;
   }
-  // All error conditions return early, so if nothing has gone wrong indicate
-  // success.
-  result->Success();
+  if (succeeded) {
+    result->Success();
+  }
+}
+
+bool TextInputPlugin::HandleClearClient(
+    flutter::MethodResult<rapidjson::Document>* result) {
+  FlutterWindowsView* view = GetActiveViewOrError(engine_, view_id_, result);
+  if (view == nullptr) {
+    return false;
+  }
+  if (active_model_ != nullptr && active_model_->composing()) {
+    active_model_->CommitComposing();
+    active_model_->EndComposing();
+    SendStateUpdate(*active_model_);
+  }
+  view->OnResetImeComposing();
+  active_model_ = nullptr;
+  return true;
+}
+
+bool TextInputPlugin::HandleSetClient(
+    const rapidjson::Document* arguments,
+    flutter::MethodResult<rapidjson::Document>* result) {
+  if (!arguments || arguments->IsNull()) {
+    result->Error(kBadArgumentError, "Method invoked without args");
+    return false;
+  }
+  if (!arguments->IsArray() || arguments->Size() < 2) {
+    result->Error(kBadArgumentError,
+                  "Could not set client, missing arguments.");
+    return false;
+  }
+
+  const rapidjson::Value& client_id_json = (*arguments)[0];
+  const rapidjson::Value& client_config = (*arguments)[1];
+  if (client_id_json.IsNull()) {
+    result->Error(kBadArgumentError, "Could not set client, ID is null.");
+    return false;
+  }
+  if (!client_id_json.IsInt()) {
+    result->Error(kBadArgumentError,
+                  "Could not set client, ID is not an integer.");
+    return false;
+  }
+  if (client_config.IsNull() || !client_config.IsObject()) {
+    result->Error(kBadArgumentError,
+                  "Could not set client, missing arguments.");
+    return false;
+  }
+
+  int view_id = 0;
+  if (!GetIntMember(client_config, kViewId, &view_id)) {
+    result->Error(kBadArgumentError, "Could not set client, view ID is null.");
+    return false;
+  }
+  view_id_ = view_id;
+  client_id_ = client_id_json.GetInt();
+
+  auto enable_delta_model_json = client_config.FindMember(kEnableDeltaModel);
+  if (enable_delta_model_json != client_config.MemberEnd() &&
+      enable_delta_model_json->value.IsBool()) {
+    enable_delta_model = enable_delta_model_json->value.GetBool();
+  }
+  input_action_ = "";
+  auto input_action_json = client_config.FindMember(kTextInputAction);
+  if (input_action_json != client_config.MemberEnd() &&
+      input_action_json->value.IsString()) {
+    input_action_ = input_action_json->value.GetString();
+  }
+  input_type_ = "";
+  auto input_type_info_json = client_config.FindMember(kTextInputType);
+  if (input_type_info_json != client_config.MemberEnd() &&
+      input_type_info_json->value.IsObject()) {
+    auto input_type_json =
+        input_type_info_json->value.FindMember(kTextInputTypeName);
+    if (input_type_json != input_type_info_json->value.MemberEnd() &&
+        input_type_json->value.IsString()) {
+      input_type_ = input_type_json->value.GetString();
+    }
+  }
+  active_model_ = std::make_unique<TextInputModel>();
+  return true;
+}
+
+bool TextInputPlugin::HandleSetEditingState(
+    const rapidjson::Document* arguments,
+    flutter::MethodResult<rapidjson::Document>* result) {
+  if (!arguments || arguments->IsNull()) {
+    result->Error(kBadArgumentError, "Method invoked without args");
+    return false;
+  }
+  if (!arguments->IsObject()) {
+    result->Error(kBadArgumentError, "Method invoked with invalid args");
+    return false;
+  }
+  if (active_model_ == nullptr) {
+    result->Error(kInternalConsistencyError,
+                  "Set editing state has been invoked, but no client is set.");
+    return false;
+  }
+  auto text = arguments->FindMember(kTextKey);
+  if (text == arguments->MemberEnd() || !text->value.IsString()) {
+    result->Error(kBadArgumentError,
+                  "Set editing state has been invoked, but without text.");
+    return false;
+  }
+  int selection_base = 0;
+  int selection_extent = 0;
+  if (!GetIntMember(*arguments, kSelectionBaseKey, &selection_base) ||
+      !GetIntMember(*arguments, kSelectionExtentKey, &selection_extent)) {
+    result->Error(kInternalConsistencyError,
+                  "Selection base/extent values invalid.");
+    return false;
+  }
+  // Flutter uses -1/-1 for invalid; translate that to 0/0 for the model.
+  if (selection_base == -1 && selection_extent == -1) {
+    selection_base = selection_extent = 0;
+  }
+  int composing_base = 0;
+  int composing_extent = 0;
+  if (!GetIntMember(*arguments, kComposingBaseKey, &composing_base) ||
+      !GetIntMember(*arguments, kComposingExtentKey, &composing_extent)) {
+    result->Error(kInternalConsistencyError,
+                  "Composing base/extent values invalid.");
+    return false;
+  }
+  if (composing_base == -1 && composing_extent == -1) {
+    composing_base = composing_extent = 0;
+  }
+
+  active_model_->SetText(text->value.GetString(),
+                         TextRange(selection_base, selection_extent),
+                         TextRange(composing_base, composing_extent));
+  return true;
+}
+
+bool TextInputPlugin::HandleSetMarkedTextRect(
+    const rapidjson::Document* arguments,
+    flutter::MethodResult<rapidjson::Document>* result) {
+  FlutterWindowsView* view = GetActiveViewOrError(engine_, view_id_, result);
+  if (view == nullptr) {
+    return false;
+  }
+  if (!arguments || arguments->IsNull()) {
+    result->Error(kBadArgumentError, "Method invoked without args");
+    return false;
+  }
+  if (!arguments->IsObject()) {
+    result->Error(kBadArgumentError, "Method invoked with invalid args");
+    return false;
+  }
+  double x = 0;
+  double y = 0;
+  double width = 0;
+  double height = 0;
+  if (!GetNumberMember(*arguments, kXKey, &x) ||
+      !GetNumberMember(*arguments, kYKey, &y) ||
+      !GetNumberMember(*arguments, kWidthKey, &width) ||
+      !GetNumberMember(*arguments, kHeightKey, &height)) {
+    result->Error(kInternalConsistencyError, "Composing rect values invalid.");
+    return false;
+  }
+  composing_rect_ = {{x, y}, {width, height}};
+
+  Rect transformed_rect = GetCursorRect();
+  view->OnCursorRectUpdated(transformed_rect);
+  return true;
+}
+
+bool TextInputPlugin::HandleSetEditableSizeAndTransform(
+    const rapidjson::Document* arguments,
+    flutter::MethodResult<rapidjson::Document>* result) {
+  FlutterWindowsView* view = GetActiveViewOrError(engine_, view_id_, result);
+  if (view == nullptr) {
+    return false;
+  }
+  if (!arguments || arguments->IsNull()) {
+    result->Error(kBadArgumentError, "Method invoked without args");
+    return false;
+  }
+  if (!arguments->IsObject()) {
+    result->Error(kBadArgumentError, "Method invoked with invalid args");
+    return false;
+  }
+  auto transform = arguments->FindMember(kTransformKey);
+  if (transform == arguments->MemberEnd() || !transform->value.IsArray() ||
+      transform->value.Size() != 16) {
+    result->Error(kInternalConsistencyError, "EditableText transform invalid.");
+    return false;
+  }
+  std::array<std::array<double, 4>, 4> next_transform;
+  size_t i = 0;
+  for (const auto& entry : transform->value.GetArray()) {
+    if (entry.IsNull()) {
+      result->Error(kInternalConsistencyError,
+                    "EditableText transform contains null value.");
+      return false;
+    }
+    if (!entry.IsNumber()) {
+      result->Error(kInternalConsistencyError,
+                    "EditableText transform contains non-numeric value.");
+      return false;
+    }
+    next_transform[i / 4][i % 4] = entry.GetDouble();
+    ++i;
+  }
+  editabletext_transform_ = next_transform;
+  Rect transformed_rect = GetCursorRect();
+  view->OnCursorRectUpdated(transformed_rect);
+  return true;
 }
 
 Rect TextInputPlugin::GetCursorRect() const {
@@ -433,19 +520,8 @@ void TextInputPlugin::SendStateUpdate(const TextInputModel& model) {
   auto& allocator = args->GetAllocator();
   args->PushBack(client_id_, allocator);
 
-  TextRange selection = model.selection();
   rapidjson::Value editing_state(rapidjson::kObjectType);
-  editing_state.AddMember(kSelectionAffinityKey, kAffinityDownstream,
-                          allocator);
-  editing_state.AddMember(kSelectionBaseKey, selection.base(), allocator);
-  editing_state.AddMember(kSelectionExtentKey, selection.extent(), allocator);
-  editing_state.AddMember(kSelectionIsDirectionalKey, false, allocator);
-
-  int composing_base = model.composing() ? model.composing_range().base() : -1;
-  int composing_extent =
-      model.composing() ? model.composing_range().extent() : -1;
-  editing_state.AddMember(kComposingBaseKey, composing_base, allocator);
-  editing_state.AddMember(kComposingExtentKey, composing_extent, allocator);
+  PopulateSelectionAndComposingFields(model, &editing_state, allocator);
   editing_state.AddMember(
       kTextKey, rapidjson::Value(model.GetText(), allocator).Move(), allocator);
   args->PushBack(editing_state, allocator);
@@ -468,17 +544,7 @@ void TextInputPlugin::SendStateUpdateWithDelta(const TextInputModel& model,
   deltaJson.AddMember(kDeltaStartKey, delta->delta_start(), allocator);
   deltaJson.AddMember(kDeltaEndKey, delta->delta_end(), allocator);
 
-  TextRange selection = model.selection();
-  deltaJson.AddMember(kSelectionAffinityKey, kAffinityDownstream, allocator);
-  deltaJson.AddMember(kSelectionBaseKey, selection.base(), allocator);
-  deltaJson.AddMember(kSelectionExtentKey, selection.extent(), allocator);
-  deltaJson.AddMember(kSelectionIsDirectionalKey, false, allocator);
-
-  int composing_base = model.composing() ? model.composing_range().base() : -1;
-  int composing_extent =
-      model.composing() ? model.composing_range().extent() : -1;
-  deltaJson.AddMember(kComposingBaseKey, composing_base, allocator);
-  deltaJson.AddMember(kComposingExtentKey, composing_extent, allocator);
+  PopulateSelectionAndComposingFields(model, &deltaJson, allocator);
 
   deltas.PushBack(deltaJson, allocator);
   object.AddMember(kDeltasKey, deltas, allocator);

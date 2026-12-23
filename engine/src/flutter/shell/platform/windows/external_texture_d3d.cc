@@ -58,6 +58,7 @@ void ExternalTextureD3d::ReleaseImage() {
     eglDestroySurface(egl_manager_->egl_display(), egl_surface_);
     egl_surface_ = EGL_NO_SURFACE;
   }
+  last_surface_handle_ = nullptr;
 }
 
 bool ExternalTextureD3d::CreateOrUpdateTexture(
@@ -105,8 +106,10 @@ bool ExternalTextureD3d::CreateOrUpdateTexture(
         eglBindTexImage(egl_manager_->egl_display(), egl_surface_,
                         EGL_BACK_BUFFER) == EGL_FALSE) {
       FML_LOG(ERROR) << "Binding D3D surface failed.";
+      ReleaseImage();
+    } else {
+      last_surface_handle_ = handle;
     }
-    last_surface_handle_ = handle;
   }
 
   auto release_callback = SAFE_ACCESS(descriptor, release_callback, nullptr);

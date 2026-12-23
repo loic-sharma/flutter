@@ -26,12 +26,18 @@ namespace flutter {
 WindowManager::WindowManager(FlutterWindowsEngine* engine) : engine_(engine) {}
 
 void WindowManager::Initialize(const WindowingInitRequest* request) {
+  if (!request) {
+    return;
+  }
   on_message_ = request->on_message;
   isolate_ = Isolate::Current();
 }
 
 FlutterViewId WindowManager::CreateRegularWindow(
     const RegularWindowCreationRequest* request) {
+  if (!request) {
+    return -1;
+  }
   auto window = HostWindow::CreateRegularWindow(
       this, engine_, request->preferred_size, request->preferred_constraints,
       request->title, request->sized_to_content, request->resizable);
@@ -46,6 +52,9 @@ FlutterViewId WindowManager::CreateRegularWindow(
 
 FlutterViewId WindowManager::CreateDialogWindow(
     const DialogWindowCreationRequest* request) {
+  if (!request) {
+    return -1;
+  }
   auto window = HostWindow::CreateDialogWindow(
       this, engine_, request->preferred_size, request->preferred_constraints,
       request->title, request->parent_or_null, request->sized_to_content,
@@ -61,6 +70,9 @@ FlutterViewId WindowManager::CreateDialogWindow(
 
 FlutterViewId WindowManager::CreateTooltipWindow(
     const TooltipWindowCreationRequest* request) {
+  if (!request) {
+    return -1;
+  }
   auto window = HostWindow::CreateTooltipWindow(
       this, engine_, request->preferred_constraints,
       request->get_position_callback, request->parent);
@@ -75,6 +87,9 @@ FlutterViewId WindowManager::CreateTooltipWindow(
 
 FlutterViewId WindowManager::CreatePopupWindow(
     const PopupWindowCreationRequest* request) {
+  if (!request) {
+    return -1;
+  }
   auto window = HostWindow::CreatePopupWindow(
       this, engine_, request->preferred_constraints,
       request->get_position_callback, request->parent);
@@ -89,6 +104,9 @@ FlutterViewId WindowManager::CreatePopupWindow(
 
 FlutterViewId WindowManager::CreateSatelliteWindow(
     const SatelliteWindowCreationRequest* request) {
+  if (!request) {
+    return -1;
+  }
   auto window = HostWindow::CreateSatelliteWindow(
       this, engine_, request->preferred_size, request->preferred_constraints,
       request->get_position_callback, request->parent, request->title,
@@ -164,8 +182,9 @@ std::optional<LRESULT> WindowManager::HandleMessage(HWND hwnd,
   }
 
   HostWindow* host_window = HostWindow::GetThisFromHandle(hwnd);
-  FlutterWindowsView* view =
-      host_window ? host_window->view_controller_->view() : nullptr;
+  FlutterWindowsView* view = (host_window && host_window->view_controller_)
+                                 ? host_window->view_controller_->view()
+                                 : nullptr;
 
   if (!view) {
     FML_LOG(WARNING) << "Received message for unknown view";
@@ -201,6 +220,9 @@ void InternalFlutterWindows_WindowManager_Initialize(
     const flutter::WindowingInitRequest* request) {
   flutter::FlutterWindowsEngine* engine =
       flutter::FlutterWindowsEngine::GetEngineForId(engine_id);
+  if (!engine || !request) {
+    return;
+  }
   engine->window_manager()->Initialize(request);
 }
 
@@ -209,6 +231,9 @@ FlutterViewId InternalFlutterWindows_WindowManager_CreateRegularWindow(
     const flutter::RegularWindowCreationRequest* request) {
   flutter::FlutterWindowsEngine* engine =
       flutter::FlutterWindowsEngine::GetEngineForId(engine_id);
+  if (!engine || !request) {
+    return -1;
+  }
   return engine->window_manager()->CreateRegularWindow(request);
 }
 
@@ -218,6 +243,9 @@ FlutterViewId InternalFlutterWindows_WindowManager_CreateDialogWindow(
     const flutter::DialogWindowCreationRequest* request) {
   flutter::FlutterWindowsEngine* engine =
       flutter::FlutterWindowsEngine::GetEngineForId(engine_id);
+  if (!engine || !request) {
+    return -1;
+  }
   return engine->window_manager()->CreateDialogWindow(request);
 }
 
@@ -227,6 +255,9 @@ FlutterViewId InternalFlutterWindows_WindowManager_CreateTooltipWindow(
     const flutter::TooltipWindowCreationRequest* request) {
   flutter::FlutterWindowsEngine* engine =
       flutter::FlutterWindowsEngine::GetEngineForId(engine_id);
+  if (!engine || !request) {
+    return -1;
+  }
   return engine->window_manager()->CreateTooltipWindow(request);
 }
 
@@ -236,6 +267,9 @@ FlutterViewId InternalFlutterWindows_WindowManager_CreatePopupWindow(
     const flutter::PopupWindowCreationRequest* request) {
   flutter::FlutterWindowsEngine* engine =
       flutter::FlutterWindowsEngine::GetEngineForId(engine_id);
+  if (!engine || !request) {
+    return -1;
+  }
   return engine->window_manager()->CreatePopupWindow(request);
 }
 
@@ -244,6 +278,9 @@ HWND InternalFlutterWindows_WindowManager_GetTopLevelWindowHandle(
     FlutterViewId view_id) {
   flutter::FlutterWindowsEngine* engine =
       flutter::FlutterWindowsEngine::GetEngineForId(engine_id);
+  if (!engine) {
+    return nullptr;
+  }
   flutter::FlutterWindowsView* view = engine->view(view_id);
   if (view == nullptr) {
     return nullptr;
@@ -260,6 +297,9 @@ InternalFlutterWindows_WindowManager_GetWindowContentSize(HWND hwnd) {
 void InternalFlutterWindows_WindowManager_SetWindowSize(
     HWND hwnd,
     const flutter::WindowSizeRequest* size) {
+  if (!size) {
+    return;
+  }
   flutter::HostWindow* window = flutter::HostWindow::GetThisFromHandle(hwnd);
   if (window) {
     window->SetContentSize(*size);
@@ -273,6 +313,9 @@ void InternalFlutterWindows_WindowManager_OnDestroyWindow(HWND hwnd) {
 void InternalFlutterWindows_WindowManager_SetWindowConstraints(
     HWND hwnd,
     const flutter::WindowConstraints* constraints) {
+  if (!constraints) {
+    return;
+  }
   flutter::HostWindow* window = flutter::HostWindow::GetThisFromHandle(hwnd);
   if (window) {
     window->SetConstraints(*constraints);
@@ -282,14 +325,18 @@ void InternalFlutterWindows_WindowManager_SetWindowConstraints(
 void InternalFlutterWindows_WindowManager_SetFullscreen(
     HWND hwnd,
     const flutter::FullscreenRequest* request) {
+  if (!request) {
+    return;
+  }
   flutter::HostWindow* window = flutter::HostWindow::GetThisFromHandle(hwnd);
+  if (!window) {
+    return;
+  }
   const std::optional<FlutterEngineDisplayId> display_id =
       request->has_display_id
           ? std::optional<FlutterEngineDisplayId>(request->display_id)
           : std::nullopt;
-  if (window) {
-    window->SetFullscreen(request->fullscreen, display_id);
-  }
+  window->SetFullscreen(request->fullscreen, display_id);
 }
 
 bool InternalFlutterWindows_WindowManager_GetFullscreen(HWND hwnd) {
@@ -304,17 +351,19 @@ bool InternalFlutterWindows_WindowManager_GetFullscreen(HWND hwnd) {
 FLUTTER_EXPORT
 void InternalFlutterWindows_WindowManager_UpdateTooltipPosition(HWND hwnd) {
   flutter::HostWindow* window = flutter::HostWindow::GetThisFromHandle(hwnd);
-  flutter::HostWindowTooltip* tooltip_window =
-      reinterpret_cast<flutter::HostWindowTooltip*>(window);
-  tooltip_window->UpdatePosition();
+  if (!window || window->GetArchetype() != flutter::WindowArchetype::kTooltip) {
+    return;
+  }
+  static_cast<flutter::HostWindowTooltip*>(window)->UpdatePosition();
 }
 
 FLUTTER_EXPORT
 void InternalFlutterWindows_WindowManager_UpdatePopupPosition(HWND hwnd) {
   flutter::HostWindow* window = flutter::HostWindow::GetThisFromHandle(hwnd);
-  flutter::HostWindowPopup* popup_window =
-      reinterpret_cast<flutter::HostWindowPopup*>(window);
-  popup_window->UpdatePosition();
+  if (!window || window->GetArchetype() != flutter::WindowArchetype::kPopup) {
+    return;
+  }
+  static_cast<flutter::HostWindowPopup*>(window)->UpdatePosition();
 }
 
 FLUTTER_EXPORT
@@ -323,6 +372,9 @@ FlutterViewId InternalFlutterWindows_WindowManager_CreateSatelliteWindow(
     const flutter::SatelliteWindowCreationRequest* request) {
   flutter::FlutterWindowsEngine* engine =
       flutter::FlutterWindowsEngine::GetEngineForId(engine_id);
+  if (!engine || !request) {
+    return -1;
+  }
   return engine->window_manager()->CreateSatelliteWindow(request);
 }
 

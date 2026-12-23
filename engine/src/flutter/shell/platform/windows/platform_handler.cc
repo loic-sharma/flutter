@@ -6,8 +6,10 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
+#include <string_view>
 
 #include "flutter/fml/logging.h"
 #include "flutter/fml/macros.h"
@@ -53,161 +55,6 @@ namespace flutter {
 namespace {
 
 static const std::wstring kWindowClassName = L"FlutterPlatformHandler";
-
-// A scoped wrapper for GlobalAlloc/GlobalFree.
-class ScopedGlobalMemory {
- public:
-  // Allocates |bytes| bytes of global memory with the given flags.
-  ScopedGlobalMemory(unsigned int flags, size_t bytes) {
-    memory_ = ::GlobalAlloc(flags, bytes);
-    if (!memory_) {
-      FML_LOG(ERROR) << "Unable to allocate global memory: "
-                     << static_cast<int>(::GetLastError());
-    }
-  }
-
-  ~ScopedGlobalMemory() {
-    if (memory_) {
-      if (::GlobalFree(memory_) != nullptr) {
-        FML_LOG(ERROR) << "Failed to free global allocation: "
-                       << static_cast<int>(::GetLastError());
-      }
-    }
-  }
-
-  // Returns the memory pointer, which will be nullptr if allocation failed.
-  void* get() { return memory_; }
-
-  void* release() {
-    void* memory = memory_;
-    memory_ = nullptr;
-    return memory;
-  }
-
- private:
-  HGLOBAL memory_;
-
-  FML_DISALLOW_COPY_AND_ASSIGN(ScopedGlobalMemory);
-};
-
-// A scoped wrapper for GlobalLock/GlobalUnlock.
-class ScopedGlobalLock {
- public:
-  // Attempts to acquire a global lock on |memory| for the life of this object.
-  ScopedGlobalLock(HGLOBAL memory) {
-    source_ = memory;
-    if (memory) {
-      locked_memory_ = ::GlobalLock(memory);
-      if (!locked_memory_) {
-        FML_LOG(ERROR) << "Unable to acquire global lock: " << ::GetLastError();
-      }
-    }
-  }
-
-  ~ScopedGlobalLock() {
-    if (locked_memory_) {
-      if (!::GlobalUnlock(source_)) {
-        DWORD error = ::GetLastError();
-        if (error != NO_ERROR) {
-          FML_LOG(ERROR) << "Unable to release global lock: "
-                         << ::GetLastError();
-        }
-      }
-    }
-  }
-
-  // Returns the locked memory pointer, which will be nullptr if acquiring the
-  // lock failed.
-  void* get() { return locked_memory_; }
-
- private:
-  HGLOBAL source_;
-  void* locked_memory_;
-
-  FML_DISALLOW_COPY_AND_ASSIGN(ScopedGlobalLock);
-};
-
-// A Clipboard wrapper that automatically closes the clipboard when it goes out
-// of scope.
-class ScopedClipboard : public ScopedClipboardInterface {
- public:
-  ScopedClipboard();
-  virtual ~ScopedClipboard();
-
-  int Open(HWND window) override;
-
-  bool HasString() override;
-
-  std::variant<std::wstring, int> GetString() override;
-
-  int SetString(const std::wstring string) override;
-
- private:
-  bool opened_ = false;
-
-  FML_DISALLOW_COPY_AND_ASSIGN(ScopedClipboard);
-};
-
-ScopedClipboard::ScopedClipboard() {}
-
-ScopedClipboard::~ScopedClipboard() {
-  if (opened_) {
-    ::CloseClipboard();
-  }
-}
-
-int ScopedClipboard::Open(HWND window) {
-  opened_ = ::OpenClipboard(window);
-
-  if (!opened_) {
-    return ::GetLastError();
-  }
-
-  return kErrorSuccess;
-}
-
-bool ScopedClipboard::HasString() {
-  // Allow either plain text format, since getting data will auto-interpolate.
-  return ::IsClipboardFormatAvailable(CF_UNICODETEXT) ||
-         ::IsClipboardFormatAvailable(CF_TEXT);
-}
-
-std::variant<std::wstring, int> ScopedClipboard::GetString() {
-  FML_DCHECK(opened_) << "Called GetString when clipboard is closed";
-
-  HANDLE data = ::GetClipboardData(CF_UNICODETEXT);
-  if (data == nullptr) {
-    return static_cast<int>(::GetLastError());
-  }
-  ScopedGlobalLock locked_data(data);
-
-  if (!locked_data.get()) {
-    return static_cast<int>(::GetLastError());
-  }
-  return static_cast<wchar_t*>(locked_data.get());
-}
-
-int ScopedClipboard::SetString(const std::wstring string) {
-  FML_DCHECK(opened_) << "Called GetString when clipboard is closed";
-  if (!::EmptyClipboard()) {
-    return ::GetLastError();
-  }
-  size_t null_terminated_byte_count =
-      sizeof(decltype(string)::traits_type::char_type) * (string.size() + 1);
-  ScopedGlobalMemory destination_memory(GMEM_MOVEABLE,
-                                        null_terminated_byte_count);
-  ScopedGlobalLock locked_memory(destination_memory.get());
-  if (!locked_memory.get()) {
-    return ::GetLastError();
-  }
-  memcpy(locked_memory.get(), string.c_str(), null_terminated_byte_count);
-  if (!::SetClipboardData(CF_UNICODETEXT, locked_memory.get())) {
-    return ::GetLastError();
-  }
-  // The clipboard now owns the global memory.
-  destination_memory.release();
-  return kErrorSuccess;
-}
 
 }  // namespace
 
@@ -260,8 +107,12 @@ PlatformHandler::PlatformHandler(
             FORMAT_MESSAGE_IGNORE_INSERTS,
         NULL, error, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
         reinterpret_cast<LPWSTR>(&message), 0, NULL);
-    OutputDebugString(message);
-    LocalFree(message);
+    if (message != nullptr) {
+      if (size > 0) {
+        OutputDebugString(message);
+      }
+      LocalFree(message);
+    }
   }
 }
 
@@ -270,7 +121,7 @@ PlatformHandler::~PlatformHandler() {
     DestroyWindow(window_handle_);
     window_handle_ = nullptr;
   }
-  UnregisterClass(kWindowClassName.c_str(), nullptr);
+  UnregisterClass(kWindowClassName.c_str(), GetModuleHandle(nullptr));
 }
 
 void PlatformHandler::GetPlainText(
@@ -302,7 +153,8 @@ void PlatformHandler::GetPlainText(
   document.SetObject();
   rapidjson::Document::AllocatorType& allocator = document.GetAllocator();
   document.AddMember(
-      rapidjson::Value(key.data(), allocator),
+      rapidjson::Value(key.data(), static_cast<rapidjson::SizeType>(key.size()),
+                       allocator),
       rapidjson::Value(
           fml::WideStringToUtf8(std::get<std::wstring>(get_string_result)),
           allocator),
@@ -434,6 +286,11 @@ void PlatformHandler::RequestAppExitSuccess(std::optional<HWND> hwnd,
                                             std::optional<LPARAM> lparam,
                                             const rapidjson::Document* result,
                                             UINT exit_code) {
+  if (result == nullptr || !result->IsObject()) {
+    FML_LOG(ERROR) << "Application request response did not contain a valid "
+                      "response value";
+    return;
+  }
   rapidjson::Value::ConstMemberIterator itr =
       result->FindMember(kExitResponseKey);
   if (itr == result->MemberEnd() || !itr->value.IsString()) {
@@ -459,52 +316,55 @@ void PlatformHandler::HandleMethodCall(
     const MethodCall<rapidjson::Document>& method_call,
     std::unique_ptr<MethodResult<rapidjson::Document>> result) {
   const std::string& method = method_call.method_name();
+  const rapidjson::Document* arguments = method_call.arguments();
   if (method.compare(kExitApplicationMethod) == 0) {
-    const rapidjson::Value& arguments = method_call.arguments()[0];
+    if (arguments == nullptr || !arguments->IsObject()) {
+      result->Error(kExitRequestError, kInvalidExitRequestMessage);
+      return;
+    }
 
     rapidjson::Value::ConstMemberIterator itr =
-        arguments.FindMember(kExitTypeKey);
-    if (itr == arguments.MemberEnd() || !itr->value.IsString()) {
+        arguments->FindMember(kExitTypeKey);
+    if (itr == arguments->MemberEnd() || !itr->value.IsString()) {
       result->Error(kExitRequestError, kInvalidExitRequestMessage);
       return;
     }
     const std::string& exit_type = itr->value.GetString();
 
-    itr = arguments.FindMember(kExitCodeKey);
-    if (itr == arguments.MemberEnd() || !itr->value.IsInt()) {
+    itr = arguments->FindMember(kExitCodeKey);
+    if (itr == arguments->MemberEnd() || !itr->value.IsInt()) {
       result->Error(kExitRequestError, kInvalidExitRequestMessage);
       return;
     }
-    UINT exit_code = arguments[kExitCodeKey].GetInt();
+    UINT exit_code = itr->value.GetInt();
 
     SystemExitApplication(StringToAppExitType(exit_type), exit_code,
                           std::move(result));
   } else if (method.compare(kGetClipboardDataMethod) == 0) {
     // Only one string argument is expected.
-    const rapidjson::Value& format = method_call.arguments()[0];
-
-    if (strcmp(format.GetString(), kTextPlainFormat) != 0) {
+    if (arguments == nullptr || !arguments->IsString() ||
+        std::string_view(arguments->GetString(),
+                         arguments->GetStringLength()) != kTextPlainFormat) {
       result->Error(kClipboardError, kUnknownClipboardFormatMessage);
       return;
     }
     GetPlainText(std::move(result), kTextKey);
   } else if (method.compare(kHasStringsClipboardMethod) == 0) {
     // Only one string argument is expected.
-    const rapidjson::Value& format = method_call.arguments()[0];
-
-    if (strcmp(format.GetString(), kTextPlainFormat) != 0) {
+    if (arguments == nullptr || !arguments->IsString() ||
+        std::string_view(arguments->GetString(),
+                         arguments->GetStringLength()) != kTextPlainFormat) {
       result->Error(kClipboardError, kUnknownClipboardFormatMessage);
       return;
     }
     GetHasStrings(std::move(result));
   } else if (method.compare(kSetClipboardDataMethod) == 0) {
-    const rapidjson::Value& document = *method_call.arguments();
-    rapidjson::Value::ConstMemberIterator itr = document.FindMember(kTextKey);
-    if (itr == document.MemberEnd()) {
+    if (arguments == nullptr || !arguments->IsObject()) {
       result->Error(kClipboardError, kUnknownClipboardFormatMessage);
       return;
     }
-    if (!itr->value.IsString()) {
+    rapidjson::Value::ConstMemberIterator itr = arguments->FindMember(kTextKey);
+    if (itr == arguments->MemberEnd() || !itr->value.IsString()) {
       result->Error(kClipboardError, kUnknownClipboardFormatMessage);
       return;
     }
@@ -513,9 +373,11 @@ void PlatformHandler::HandleMethodCall(
         std::move(result));
   } else if (method.compare(kPlaySoundMethod) == 0) {
     // Only one string argument is expected.
-    const rapidjson::Value& sound_type = method_call.arguments()[0];
-
-    SystemSoundPlay(sound_type.GetString(), std::move(result));
+    if (arguments == nullptr || !arguments->IsString()) {
+      result->Error("Bad Arguments", "Expected string argument");
+      return;
+    }
+    SystemSoundPlay(arguments->GetString(), std::move(result));
   } else if (method.compare(kInitializationCompleteMethod) == 0) {
     // Deprecated but should not cause an error.
     result->Success();

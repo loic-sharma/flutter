@@ -70,9 +70,13 @@ std::optional<egl::D3DFeatureLevel> GetMaxD3DFeatureLevelFromEnvironment() {
 }  // namespace
 
 FlutterProjectBundle::FlutterProjectBundle(
-    const FlutterDesktopEngineProperties& properties)
-    : assets_path_(properties.assets_path),
-      icu_path_(properties.icu_data_path) {
+    const FlutterDesktopEngineProperties& properties) {
+  if (properties.assets_path != nullptr) {
+    assets_path_ = std::filesystem::path(properties.assets_path);
+  }
+  if (properties.icu_data_path != nullptr) {
+    icu_path_ = std::filesystem::path(properties.icu_data_path);
+  }
   if (properties.aot_library_path != nullptr) {
     aot_library_path_ = std::filesystem::path(properties.aot_library_path);
   }
@@ -81,9 +85,13 @@ FlutterProjectBundle::FlutterProjectBundle(
     dart_entrypoint_ = properties.dart_entrypoint;
   }
 
-  for (int i = 0; i < properties.dart_entrypoint_argc; i++) {
-    dart_entrypoint_arguments_.push_back(
-        std::string(properties.dart_entrypoint_argv[i]));
+  if (properties.dart_entrypoint_argv != nullptr) {
+    for (int i = 0; i < properties.dart_entrypoint_argc; i++) {
+      if (properties.dart_entrypoint_argv[i] != nullptr) {
+        dart_entrypoint_arguments_.push_back(
+            std::string(properties.dart_entrypoint_argv[i]));
+      }
+    }
   }
 
   gpu_preference_ =
@@ -103,7 +111,8 @@ FlutterProjectBundle::FlutterProjectBundle(
   max_d3d_feature_level_ = GetMaxD3DFeatureLevelFromEnvironment();
 
   // Resolve any relative paths.
-  if (assets_path_.is_relative() || icu_path_.is_relative() ||
+  if ((!assets_path_.empty() && assets_path_.is_relative()) ||
+      (!icu_path_.empty() && icu_path_.is_relative()) ||
       (!aot_library_path_.empty() && aot_library_path_.is_relative())) {
     std::filesystem::path executable_location = GetExecutableDirectory();
     if (executable_location.empty()) {
@@ -112,8 +121,13 @@ FlutterProjectBundle::FlutterProjectBundle(
       assets_path_ = std::filesystem::path();
       icu_path_ = std::filesystem::path();
     } else {
-      assets_path_ = std::filesystem::path(executable_location) / assets_path_;
-      icu_path_ = std::filesystem::path(executable_location) / icu_path_;
+      if (!assets_path_.empty()) {
+        assets_path_ =
+            std::filesystem::path(executable_location) / assets_path_;
+      }
+      if (!icu_path_.empty()) {
+        icu_path_ = std::filesystem::path(executable_location) / icu_path_;
+      }
       if (!aot_library_path_.empty()) {
         aot_library_path_ =
             std::filesystem::path(executable_location) / aot_library_path_;

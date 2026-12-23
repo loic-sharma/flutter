@@ -172,5 +172,40 @@ TEST(KeyboardKeyChannelHandlerTest, EmptyResponsesDoNotCrash) {
   EXPECT_TRUE(received);
 }
 
+TEST(KeyboardKeyChannelHandlerTest, MalformedResponsesDoNotCrash) {
+  const std::vector<std::string> malformed_replies = {
+      "[]",
+      "\"true\"",
+      "123",
+      "null",
+      "{}",
+      "{\"handled\":\"yes\"}",
+      "{\"handled\":1}",
+  };
+
+  for (const std::string& payload : malformed_replies) {
+    bool callback_invoked = false;
+    bool handled_result = true;
+    TestBinaryMessenger messenger([&payload](const std::string& channel,
+                                             const uint8_t* message,
+                                             size_t message_size,
+                                             BinaryReply reply) {
+      if (channel == "flutter/keyevent") {
+        reply(reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
+      }
+    });
+
+    KeyboardKeyChannelHandler handler(&messenger);
+    handler.KeyboardHook(64, kUnhandledScanCode, WM_KEYDOWN, L'b', false, false,
+                         [&](bool handled) {
+                           callback_invoked = true;
+                           handled_result = handled;
+                         });
+
+    EXPECT_TRUE(callback_invoked) << "Failed for payload: " << payload;
+    EXPECT_FALSE(handled_result) << "Failed for payload: " << payload;
+  }
+}
+
 }  // namespace testing
 }  // namespace flutter

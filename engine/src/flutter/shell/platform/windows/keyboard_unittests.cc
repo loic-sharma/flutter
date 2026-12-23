@@ -105,7 +105,7 @@ class TestKeyboardManager : public KeyboardManager {
   bool DuringRedispatch() { return during_redispatch_; }
 
  protected:
-  void RedispatchEvent(std::unique_ptr<PendingEvent> event) override {
+  void RedispatchEvent(std::shared_ptr<PendingEvent> event) override {
     FML_DCHECK(!during_redispatch_)
         << "RedispatchEvent called while already redispatching an event";
     during_redispatch_ = true;
@@ -2663,6 +2663,96 @@ TEST_F(KeyboardTest, DoubleCapsLock) {
       WmKeyUpInfo{VK_CAPITAL, 0, kNotExtended}.Build()});
 
   tester.clear_key_calls();
+}
+
+TEST_F(KeyboardTest, SysDeadCharUsesSysKeyDownAction) {
+  class SysDeadCharDelegate : public KeyboardManager::WindowDelegate {
+   public:
+    bool peek_has_sysdeadchar = true;
+    int on_key_calls = 0;
+    int last_action = 0;
+    char32_t last_character = 0;
+
+    void OnText(const std::u16string& text) override {}
+    void OnKey(int key,
+               int scancode,
+               int action,
+               char32_t character,
+               bool extended,
+               bool was_down,
+               KeyEventCallback callback) override {
+      ++on_key_calls;
+      last_action = action;
+      last_character = character;
+      callback(false);
+    }
+    BOOL Win32PeekMessage(LPMSG lpMsg,
+                          UINT wMsgFilterMin,
+                          UINT wMsgFilterMax,
+                          UINT wRemoveMsg) override {
+      if (peek_has_sysdeadchar) {
+        lpMsg->message = WM_SYSDEADCHAR;
+        return TRUE;
+      }
+      return FALSE;
+    }
+    uint32_t Win32MapVkToChar(uint32_t virtual_key) override {
+      return 0x8000005E;
+    }
+    UINT Win32DispatchMessage(UINT Msg, WPARAM wParam, LPARAM lParam) override {
+      return 0;
+    }
+  };
+
+  SysDeadCharDelegate delegate;
+  KeyboardManager manager(&delegate);
+
+  const LPARAM lparam = (0x1a << 16) | (1 << 29);
+  EXPECT_TRUE(manager.HandleMessage(WM_SYSKEYDOWN, 0xDD, lparam));
+  delegate.peek_has_sysdeadchar = false;
+  EXPECT_FALSE(manager.HandleMessage(WM_SYSDEADCHAR, '^', lparam));
+
+  EXPECT_EQ(delegate.on_key_calls, 1);
+  EXPECT_EQ(delegate.last_action, WM_SYSKEYDOWN);
+  EXPECT_EQ(delegate.last_character, 0x8000005EU);
+}
+
+TEST_F(KeyboardTest, DroppedOnKeyCallbackCleansUpPendingEvent) {
+  class DroppingDelegate : public KeyboardManager::WindowDelegate {
+   public:
+    int on_key_calls = 0;
+
+    void OnText(const std::u16string& text) override {}
+    void OnKey(int key,
+               int scancode,
+               int action,
+               char32_t character,
+               bool extended,
+               bool was_down,
+               KeyEventCallback callback) override {
+      ++on_key_calls;
+      // Intentionally drop |callback| without invoking it, simulating view
+      // removal during an in-flight key event.
+    }
+    BOOL Win32PeekMessage(LPMSG lpMsg,
+                          UINT wMsgFilterMin,
+                          UINT wMsgFilterMax,
+                          UINT wRemoveMsg) override {
+      return FALSE;
+    }
+    uint32_t Win32MapVkToChar(uint32_t virtual_key) override { return 0; }
+    UINT Win32DispatchMessage(UINT Msg, WPARAM wParam, LPARAM lParam) override {
+      return 0;
+    }
+  };
+
+  DroppingDelegate delegate;
+  {
+    KeyboardManager manager(&delegate);
+    const LPARAM lparam = (kScanCodeKeyA << 16);
+    EXPECT_TRUE(manager.HandleMessage(WM_KEYDOWN, kVirtualKeyA, lparam));
+  }
+  EXPECT_EQ(delegate.on_key_calls, 1);
 }
 
 }  // namespace testing

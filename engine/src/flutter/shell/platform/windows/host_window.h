@@ -5,9 +5,7 @@
 #ifndef FLUTTER_SHELL_PLATFORM_WINDOWS_HOST_WINDOW_H_
 #define FLUTTER_SHELL_PLATFORM_WINDOWS_HOST_WINDOW_H_
 
-#include <shobjidl.h>
 #include <windows.h>
-#include <wrl/client.h>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,6 +13,7 @@
 #include "flutter/fml/macros.h"
 #include "flutter/shell/geometry/geometry.h"
 #include "flutter/shell/platform/common/windowing.h"
+#include "flutter/shell/platform/windows/fullscreen_controller.h"
 #include "flutter/shell/platform/windows/window_manager.h"
 
 namespace flutter {
@@ -167,15 +166,15 @@ class HostWindow {
   // Returns the owner window, or nullptr if none.
   HostWindow* GetOwnerWindow() const;
 
+  // Returns the archetype of this window.
+  WindowArchetype GetArchetype() const { return archetype_; }
+
   // This method is called when a dialog is created or destroyed.
   // It walks the path of child windows to make sure that the right
   // windows are enabled or disabled.
   void UpdateModalStateLayer();
 
  protected:
-  // Returns the archetype of this window.
-  WindowArchetype GetArchetype() const { return archetype_; }
-
   struct HostWindowInitializationParams {
     WindowArchetype archetype;
     DWORD window_style;
@@ -197,18 +196,6 @@ class HostWindow {
   void InitializeFlutterView(HostWindowInitializationParams const& params);
 
   friend WindowManager;
-
-  // Information saved before going into fullscreen mode, used to restore the
-  // window afterwards.
-  struct SavedWindowInfo {
-    LONG style;
-    LONG ex_style;
-    RECT rect;
-    ActualWindowSize client_size;
-    int dpi;
-    HMONITOR monitor;
-    MONITORINFO monitor_info;
-  };
 
   // Construct a host window.
   //
@@ -322,7 +309,7 @@ class HostWindow {
   WindowArchetype archetype_ = WindowArchetype::kRegular;
 
   // Backing handle for this window.
-  HWND window_handle_;
+  HWND window_handle_ = nullptr;
 
   // The constraints on the window's client area.
   BoxConstraints box_constraints_;
@@ -330,14 +317,8 @@ class HostWindow {
   // True while handling WM_DESTROY; used to detect in-progress destruction.
   bool is_being_destroyed_ = false;
 
-  // Whether or not the window is currently in a fullscreen state.
-  bool is_fullscreen_ = false;
-
-  // Saved window information from before entering fullscreen mode.
-  SavedWindowInfo saved_window_info_;
-
-  // Used to mark a window as fullscreen.
-  Microsoft::WRL::ComPtr<ITaskbarList2> task_bar_list_;
+  // Manages fullscreen transitions and pre-fullscreen window state.
+  FullscreenController fullscreen_controller_;
 
   FML_DISALLOW_COPY_AND_ASSIGN(HostWindow);
 };

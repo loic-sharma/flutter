@@ -367,5 +367,23 @@ TEST(KeyboardKeyHandlerTest, KeyboardChannelGetPressedState) {
   EXPECT_TRUE(success);
 }
 
+TEST(KeyboardKeyHandlerTest, EmptyDelegatesDoNotCrash) {
+  TestBinaryMessenger messenger;
+  KeyboardKeyHandler handler(&messenger);
+
+  handler.SyncModifiersIfNeeded(kShift);
+  EXPECT_TRUE(handler.GetPressedState().empty());
+
+  bool called = false;
+  bool handled = true;
+  handler.KeyboardHook(kVirtualKeyA, kScanCodeKeyA, WM_KEYDOWN, 'a', false,
+                       false, [&](bool result) {
+                         called = true;
+                         handled = result;
+                       });
+  EXPECT_TRUE(called);
+  EXPECT_FALSE(handled);
+}
+
 }  // namespace testing
 }  // namespace flutter

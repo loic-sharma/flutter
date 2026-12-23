@@ -40,8 +40,18 @@ std::optional<LRESULT> WindowProcDelegateManager::OnTopLevelWindowProc(
     WPARAM wparam,
     LPARAM lparam) const {
   std::optional<LRESULT> result;
-  for (const auto& delegate : delegates_) {
-    LPARAM handler_result;
+  auto delegates_copy = delegates_;
+  for (const auto& delegate : delegates_copy) {
+    const bool is_registered =
+        std::any_of(delegates_.begin(), delegates_.end(),
+                    [&delegate](const WindowProcDelegate& current) {
+                      return current.callback == delegate.callback &&
+                             current.user_data == delegate.user_data;
+                    });
+    if (!is_registered) {
+      continue;
+    }
+    LRESULT handler_result = 0;
     // Stop as soon as any delegate indicates that it has handled the message.
     if (delegate.callback(hwnd, message, wparam, lparam, delegate.user_data,
                           &handler_result)) {

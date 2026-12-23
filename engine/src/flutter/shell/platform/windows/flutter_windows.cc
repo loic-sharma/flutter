@@ -83,6 +83,9 @@ static FlutterDesktopViewControllerRef CreateViewController(
     int height,
     bool owns_engine) {
   flutter::FlutterWindowsEngine* engine_ptr = EngineFromHandle(engine_ref);
+  if (!engine_ptr) {
+    return nullptr;
+  }
   std::unique_ptr<flutter::WindowBindingHandler> window_wrapper =
       std::make_unique<flutter::FlutterWindow>(
           width, height, engine_ptr->display_manager(),
@@ -131,6 +134,9 @@ FlutterDesktopViewControllerRef FlutterDesktopViewControllerCreate(
 FlutterDesktopViewControllerRef FlutterDesktopEngineCreateViewController(
     FlutterDesktopEngineRef engine,
     const FlutterDesktopViewControllerProperties* properties) {
+  if (!engine || !properties) {
+    return nullptr;
+  }
   return CreateViewController(engine, properties->width, properties->height,
                               /*owns_engine=*/false);
 }
@@ -402,7 +408,7 @@ void FlutterDesktopResyncOutputStreams() {
     _dup2(_fileno(stdout), 1);
   }
   if (freopen_s(&unused, "CONOUT$", "w", stderr)) {
-    _dup2(_fileno(stdout), 2);
+    _dup2(_fileno(stderr), 2);
   }
   std::ios::sync_with_stdio();
 }

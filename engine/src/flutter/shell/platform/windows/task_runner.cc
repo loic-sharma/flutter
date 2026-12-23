@@ -4,6 +4,7 @@
 
 #include "flutter/shell/platform/windows/task_runner.h"
 
+#include <algorithm>
 #include <atomic>
 #include <utility>
 
@@ -74,8 +75,17 @@ std::chrono::nanoseconds TaskRunner::ProcessTasks() {
 TaskRunner::TaskTimePoint TaskRunner::TimePointFromFlutterTime(
     uint64_t flutter_target_time_nanos) const {
   const auto now = GetCurrentTimeForTask();
-  const auto flutter_duration = flutter_target_time_nanos - get_current_time_();
-  return now + std::chrono::nanoseconds(flutter_duration);
+  const uint64_t current_time = get_current_time_();
+  if (flutter_target_time_nanos <= current_time) {
+    return now;
+  }
+  const uint64_t flutter_duration = flutter_target_time_nanos - current_time;
+  const uint64_t max_duration = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          TaskTimePoint::max() - now)
+          .count());
+  return now +
+         std::chrono::nanoseconds(std::min(flutter_duration, max_duration));
 }
 
 void TaskRunner::PostFlutterTask(FlutterTask flutter_task,

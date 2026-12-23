@@ -6,6 +6,7 @@
 
 #include <imm.h>
 
+#include <algorithm>
 #include <memory>
 
 #include "flutter/fml/logging.h"
@@ -103,7 +104,7 @@ void TextInputManager::UpdateCaretRect(const Rect& rect) {
 
 long TextInputManager::GetComposingCursorPosition() const {
   if (window_handle_ == nullptr) {
-    return false;
+    return -1;
   }
 
   ImmContext imm_context(window_handle_);
@@ -150,18 +151,33 @@ std::optional<std::u16string> TextInputManager::GetString(int type) const {
 }
 
 std::optional<std::u16string> TextInputManager::ReadImmString(int type) const {
+  if (window_handle_ == nullptr) {
+    return std::nullopt;
+  }
   ImmContext imm_context(window_handle_);
   if (imm_context.IsValid()) {
     // Read the composing string length.
     const long compose_bytes =
         ::ImmGetCompositionString(imm_context.get(), type, nullptr, 0);
-    const long compose_length = compose_bytes / sizeof(wchar_t);
-    if (compose_length < 0) {
+    if (compose_bytes <= 0) {
+      return compose_bytes == 0 ? std::make_optional(std::u16string())
+                                : std::nullopt;
+    }
+    if (compose_bytes % static_cast<long>(sizeof(wchar_t)) != 0) {
       return std::nullopt;
     }
+    const long compose_length =
+        compose_bytes / static_cast<long>(sizeof(wchar_t));
 
-    std::u16string text(compose_length, '\0');
-    ::ImmGetCompositionString(imm_context.get(), type, &text[0], compose_bytes);
+    std::u16string text(compose_length, u'\0');
+    const long copied_bytes = ::ImmGetCompositionString(
+        imm_context.get(), type, &text[0], compose_bytes);
+    if (copied_bytes < 0) {
+      return std::nullopt;
+    }
+    const size_t copied_length = std::min(
+        static_cast<size_t>(copied_bytes) / sizeof(wchar_t), text.size());
+    text.resize(copied_length);
     return text;
   }
   return std::nullopt;

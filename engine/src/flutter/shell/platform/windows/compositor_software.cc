@@ -55,7 +55,7 @@ void BlendLayer(std::vector<uint32_t>& allocation,
   for (int y_src = y_src_min; y_src < y_src_max; y_src++) {
     int y_dst = y_src + offset.y - y_min;
     for (int x_src = x_src_min; x_src < x_src_max; x_src++) {
-      int x_dst = x_src + offset.x + x_min;
+      int x_dst = x_src + offset.x - x_min;
       size_t i_src = y_src * size.width + x_src;
       size_t i_dst = y_dst * width + x_dst;
       uint32_t src = src_data[i_src];
@@ -143,7 +143,11 @@ bool CompositorSoftware::Present(FlutterWindowsView* view,
 
   int width = x_max - x_min;
   int height = y_max - y_min;
-  std::vector<uint32_t> allocation(width * height, kOpaqueBlack);
+  if (width <= 0 || height <= 0) {
+    return false;
+  }
+  std::vector<uint32_t> allocation(static_cast<size_t>(width) * height,
+                                   kOpaqueBlack);
 
   for (const FlutterLayer** layer = layers; layer < layers + layers_count;
        layer++) {

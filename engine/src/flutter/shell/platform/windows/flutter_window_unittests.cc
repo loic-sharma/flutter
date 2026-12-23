@@ -46,6 +46,10 @@ class MockFlutterWindow : public FlutterWindow {
 
   // Wrapper for GetCurrentDPI() which is a protected method.
   UINT GetDpi() { return GetCurrentDPI(); }
+  // Wrapper for NarrowToWide() which is a protected method.
+  std::wstring CallNarrowToWide(const char* source) {
+    return NarrowToWide(source);
+  }
   // Simulates a WindowProc message from the OS.
   LRESULT InjectWindowMessage(UINT const message,
                               WPARAM const wparam,
@@ -1203,6 +1207,137 @@ TEST_F(FlutterWindowTest, CachedLifecycleMessage) {
   win32window.SetView(&delegate);
   EXPECT_TRUE(focused);
   EXPECT_TRUE(restored);
+}
+
+TEST_F(FlutterWindowTest, NullDelegateForwardingDoesNotCrash) {
+  MockFlutterWindow win32window;
+
+  win32window.OnPointerMove(1.0, 2.0, kFlutterPointerDeviceKindMouse, 0, 0, 0,
+                            0, 0);
+  win32window.OnPointerDown(1.0, 2.0, kFlutterPointerDeviceKindMouse, 0,
+                            kFlutterPointerButtonMousePrimary, 0, 0);
+  win32window.OnPointerUp(1.0, 2.0, kFlutterPointerDeviceKindMouse, 0,
+                          kFlutterPointerButtonMousePrimary);
+  win32window.OnPointerLeave(1.0, 2.0, kFlutterPointerDeviceKindMouse, 0);
+  win32window.OnText(u"hello");
+
+  bool callback_called = false;
+  bool callback_handled = true;
+  win32window.OnKey(65, 30, WM_KEYDOWN, 'a', false, false, [&](bool handled) {
+    callback_called = true;
+    callback_handled = handled;
+  });
+  EXPECT_TRUE(callback_called);
+  EXPECT_FALSE(callback_handled);
+
+  win32window.OnComposeBegin();
+  win32window.OnComposeChange(u"a", 1);
+  win32window.OnComposeCommit();
+  win32window.OnComposeEnd();
+  win32window.OnUpdateSemanticsEnabled(true);
+  win32window.OnScroll(0.0, 1.0, kFlutterPointerDeviceKindMouse, 0);
+  win32window.InjectWindowMessage(WM_THEMECHANGED, 0, 0);
+  EXPECT_EQ(win32window.FlutterWindow::GetAxFragmentRootDelegate(), nullptr);
+}
+
+TEST_F(FlutterWindowTest, OnBitmapSurfaceInvalidArgumentsReturnFalse) {
+  std::unique_ptr<FlutterWindowsEngine> engine =
+      FlutterWindowsEngineBuilder{GetContext()}.Build();
+  FlutterWindow win32window(100, 100, engine->display_manager());
+
+  uint32_t pixel = 0;
+  EXPECT_FALSE(win32window.OnBitmapSurfaceUpdated(nullptr, 4, 1));
+  EXPECT_FALSE(win32window.OnBitmapSurfaceUpdated(&pixel, 3, 1));
+  EXPECT_FALSE(win32window.OnBitmapSurfaceUpdated(&pixel, 4, 0));
+}
+
+TEST_F(FlutterWindowTest,
+       OnBitmapSurfaceReturnsFalseWhenWindowHandleOrDcInvalid) {
+  MockFlutterWindow win32window;
+  uint32_t pixel = 0;
+
+  EXPECT_CALL(win32window, GetWindowHandle()).WillRepeatedly(Return(nullptr));
+  EXPECT_FALSE(win32window.OnBitmapSurfaceCleared());
+  EXPECT_FALSE(win32window.OnBitmapSurfaceUpdated(&pixel, 4, 1));
+
+  HWND destroyed_hwnd =
+      ::CreateWindowEx(0, L"STATIC", L"", WS_POPUP, 0, 0, 10, 10, nullptr,
+                       nullptr, ::GetModuleHandle(nullptr), nullptr);
+  ASSERT_NE(destroyed_hwnd, nullptr);
+  ::DestroyWindow(destroyed_hwnd);
+
+  EXPECT_CALL(win32window, GetWindowHandle())
+      .WillRepeatedly(Return(destroyed_hwnd));
+  EXPECT_FALSE(win32window.OnBitmapSurfaceCleared());
+  EXPECT_FALSE(win32window.OnBitmapSurfaceUpdated(&pixel, 4, 1));
+}
+
+TEST_F(FlutterWindowTest, GetPrimaryPointerLocationHandlesNullAndNegative) {
+  MockFlutterWindow mock_window;
+  EXPECT_CALL(mock_window, GetWindowHandle()).WillOnce(Return(nullptr));
+  PointerLocation null_loc = mock_window.GetPrimaryPointerLocation();
+  EXPECT_EQ(null_loc.x, 0u);
+  EXPECT_EQ(null_loc.y, 0u);
+
+  std::unique_ptr<FlutterWindowsEngine> engine =
+      FlutterWindowsEngineBuilder{GetContext()}.Build();
+  FlutterWindow win32window(100, 100, engine->display_manager());
+  HWND flutter_window = win32window.GetWindowHandle();
+  ASSERT_NE(flutter_window, nullptr);
+
+  POINT cursor = {};
+  if (::GetCursorPos(&cursor)) {
+    // Position a parent window to the bottom-right of the cursor so that
+    // ScreenToClient yields negative coordinates.
+    HWND parent_window = ::CreateWindowEx(
+        0, L"STATIC", L"", WS_POPUP, cursor.x + 100, cursor.y + 100, 200, 200,
+        nullptr, nullptr, ::GetModuleHandle(nullptr), nullptr);
+    ASSERT_NE(parent_window, nullptr);
+    ASSERT_NE(::SetParent(flutter_window, parent_window), nullptr);
+    ASSERT_TRUE(::SetWindowPos(flutter_window, nullptr, 0, 0, 100, 100,
+                               SWP_NOZORDER | SWP_NOACTIVATE));
+
+    PointerLocation clamped_loc = win32window.GetPrimaryPointerLocation();
+    EXPECT_EQ(clamped_loc.x, 0u);
+    EXPECT_EQ(clamped_loc.y, 0u);
+
+    ::SetParent(flutter_window, HWND_MESSAGE);
+    ::DestroyWindow(parent_window);
+  }
+}
+
+TEST_F(FlutterWindowTest, NarrowToWideConvertsUtf8ExactLength) {
+  MockFlutterWindow win32window;
+  EXPECT_EQ(win32window.CallNarrowToWide(nullptr), L"");
+  EXPECT_EQ(win32window.CallNarrowToWide(""), L"");
+  EXPECT_EQ(win32window.CallNarrowToWide("FLUTTERVIEW"), L"FLUTTERVIEW");
+
+  // UTF-8 multi-byte characters must produce exact UTF-16 length without
+  // trailing padding or embedded nulls.
+  std::wstring wide =
+      win32window.CallNarrowToWide("h\xC3\xA9llo \xE4\xB8\xAD\xE6\x96\x87");
+  EXPECT_EQ(wide, L"h\u00E9llo \u4E2D\u6587");
+  EXPECT_EQ(wide.size(), 8u);
+}
+
+TEST_F(FlutterWindowTest, DestroyUnregistersClassAndNcDestroyClearsState) {
+  std::unique_ptr<FlutterWindowsEngine> engine =
+      FlutterWindowsEngineBuilder{GetContext()}.Build();
+  {
+    FlutterWindow win32window(100, 100, engine->display_manager());
+    HWND hwnd = win32window.GetWindowHandle();
+    ASSERT_NE(hwnd, nullptr);
+    EXPECT_NE(::GetWindowLongPtr(hwnd, GWLP_USERDATA), 0);
+
+    // Simulate external HWND destruction; WM_NCDESTROY should clear
+    // window_handle_.
+    ::DestroyWindow(hwnd);
+    EXPECT_EQ(win32window.GetWindowHandle(), nullptr);
+  }
+
+  WNDCLASSW wc = {};
+  EXPECT_FALSE(
+      ::GetClassInfoW(::GetModuleHandle(nullptr), L"FLUTTERVIEW", &wc));
 }
 
 }  // namespace testing

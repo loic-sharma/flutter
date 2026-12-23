@@ -13,7 +13,7 @@ Context::Context(EGLDisplay display, EGLContext context)
     : display_(display), context_(context) {}
 
 Context::~Context() {
-  if (display_ == EGL_NO_DISPLAY && context_ == EGL_NO_CONTEXT) {
+  if (display_ == EGL_NO_DISPLAY || context_ == EGL_NO_CONTEXT) {
     return;
   }
 

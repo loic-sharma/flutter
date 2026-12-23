@@ -540,6 +540,34 @@ TEST_F(CompositorOpenGLTest, InitializationRequiresBlit) {
   FlutterBackingStore backing_store = {};
 
   EXPECT_CALL(*render_context(), MakeCurrent).WillOnce(Return(true));
+  EXPECT_CALL(*render_context(), ClearCurrent).WillOnce(Return(true));
+  ASSERT_FALSE(compositor.CreateBackingStore(config, &backing_store));
+
+  // Verify compositor remains uninitialized and retries initialization rather
+  // than crashing on stale gl_ state.
+  EXPECT_CALL(*render_context(), MakeCurrent).WillOnce(Return(false));
+  ASSERT_FALSE(compositor.CreateBackingStore(config, &backing_store));
+}
+
+TEST_F(CompositorOpenGLTest, InitializationInvalidGLClearsContext) {
+  UseHeadlessEngine();
+
+  const impeller::ProcTableGLES::Resolver resolver = [](const char* name) {
+    if (std::string_view(name) == "glGetString") {
+      return reinterpret_cast<void*>(
+          +[](GLenum) -> const unsigned char* { return nullptr; });
+    }
+    return kMockResolver(name);
+  };
+
+  auto compositor =
+      CompositorOpenGL{engine(), resolver, /*enable_impeller=*/false};
+
+  FlutterBackingStoreConfig config = {};
+  FlutterBackingStore backing_store = {};
+
+  EXPECT_CALL(*render_context(), MakeCurrent).WillOnce(Return(true));
+  EXPECT_CALL(*render_context(), ClearCurrent).WillOnce(Return(true));
   ASSERT_FALSE(compositor.CreateBackingStore(config, &backing_store));
 }
 

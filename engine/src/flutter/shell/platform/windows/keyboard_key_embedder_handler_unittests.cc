@@ -1336,5 +1336,76 @@ TEST(KeyboardKeyEmbedderHandlerTest, SysKeyPress) {
   event->callback(false, event->user_data);
 }
 
+TEST(KeyboardKeyEmbedderHandlerTest, WindowsPlanePhysicalKeySynchronization) {
+  TestKeystate key_state;
+  std::vector<TestFlutterKeyEvent> results;
+
+  std::unique_ptr<KeyboardKeyEmbedderHandler> handler =
+      std::make_unique<KeyboardKeyEmbedderHandler>(
+          [&results](const FlutterKeyEvent& event,
+                     FlutterKeyEventCallback callback, void* user_data) {
+            results.emplace_back(event, callback, user_data);
+          },
+          key_state.Getter(), DefaultMapVkToScan);
+
+  // Scancode 0x7F is unmapped in windowsToPhysicalMap_, so GetPhysicalKey
+  // places it in windowsPlane (0x0160000007F), exceeding 32 bits.
+  constexpr int kUnmappedScanCode = 0x7F;
+  constexpr uint64_t kExpectedPhysicalKey = 0x0160000007FULL;
+
+  key_state.Set(VK_RSHIFT, true);
+  handler->KeyboardHook(VK_RSHIFT, kUnmappedScanCode, WM_KEYDOWN, 0, false,
+                        false, [](bool) {});
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].type, kFlutterKeyEventTypeDown);
+  EXPECT_EQ(results[0].physical, kExpectedPhysicalKey);
+  EXPECT_EQ(results[0].synthesized, false);
+  results[0].callback(true, results[0].user_data);
+  results.clear();
+
+  // Releasing the same >32-bit physical key must match in
+  // SynchronizeCriticalPressedStates without truncating event_physical_key.
+  key_state.Set(VK_RSHIFT, false);
+  handler->KeyboardHook(VK_RSHIFT, kUnmappedScanCode, WM_KEYUP, 0, false, true,
+                        [](bool) {});
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].type, kFlutterKeyEventTypeUp);
+  EXPECT_EQ(results[0].physical, kExpectedPhysicalKey);
+  EXPECT_EQ(results[0].synthesized, false);
+  results[0].callback(true, results[0].user_data);
+}
+
+TEST(KeyboardKeyEmbedderHandlerTest, NullGetKeyStateAndMapVkToScanDoNotCrash) {
+  std::vector<TestFlutterKeyEvent> results;
+
+  std::unique_ptr<KeyboardKeyEmbedderHandler> handler =
+      std::make_unique<KeyboardKeyEmbedderHandler>(
+          [&results](const FlutterKeyEvent& event,
+                     FlutterKeyEventCallback callback, void* user_data) {
+            results.emplace_back(event, callback, user_data);
+          },
+          nullptr, nullptr);
+
+  handler->KeyboardHook(VK_CAPITAL, 0x3a, WM_KEYDOWN, 0, false, false,
+                        [](bool) {});
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].type, kFlutterKeyEventTypeDown);
+  results[0].callback(true, results[0].user_data);
+  results.clear();
+
+  handler->KeyboardHook(VK_LSHIFT, kScanCodeShiftLeft, WM_KEYDOWN, 0, false,
+                        false, [](bool) {});
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].type, kFlutterKeyEventTypeDown);
+  results[0].callback(true, results[0].user_data);
+  results.clear();
+
+  handler->KeyboardHook(VK_LSHIFT, kScanCodeShiftLeft, WM_KEYUP, 0, false, true,
+                        [](bool) {});
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_EQ(results[0].type, kFlutterKeyEventTypeUp);
+  results[0].callback(true, results[0].user_data);
+}
+
 }  // namespace testing
 }  // namespace flutter

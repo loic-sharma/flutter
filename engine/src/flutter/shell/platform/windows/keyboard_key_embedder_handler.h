@@ -125,7 +125,7 @@ class KeyboardKeyEmbedderHandler
   // Check each key's state from |get_key_state_| and synthesize events
   // if their pressing states have been desynchronized.
   void SynchronizeCriticalPressedStates(int event_virtual_key,
-                                        int event_physical_key,
+                                        uint64_t event_physical_key,
                                         bool is_event_down,
                                         bool event_key_can_be_repeat);
 

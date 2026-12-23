@@ -5,8 +5,8 @@
 #ifndef FLUTTER_SHELL_PLATFORM_WINDOWS_FLUTTER_WINDOW_H_
 #define FLUTTER_SHELL_PLATFORM_WINDOWS_FLUTTER_WINDOW_H_
 
+#include <memory>
 #include <string>
-#include <vector>
 
 #include "flutter/fml/macros.h"
 #include "flutter/shell/geometry/geometry.h"
@@ -14,8 +14,9 @@
 #include "flutter/shell/platform/embedder/embedder.h"
 #include "flutter/shell/platform/windows/direct_manipulation.h"
 #include "flutter/shell/platform/windows/flutter_windows_view.h"
+#include "flutter/shell/platform/windows/ime_composition_handler.h"
 #include "flutter/shell/platform/windows/keyboard_manager.h"
-#include "flutter/shell/platform/windows/sequential_id_generator.h"
+#include "flutter/shell/platform/windows/pointer_input_handler.h"
 #include "flutter/shell/platform/windows/text_input_manager.h"
 #include "flutter/shell/platform/windows/window_binding_handler.h"
 #include "flutter/shell/platform/windows/windows_lifecycle_manager.h"
@@ -35,7 +36,8 @@ class DisplayManagerWin32;
 // At the point may make sense to dependency inject the native window rather
 // than inherit.
 class FlutterWindow : public KeyboardManager::WindowDelegate,
-                      public WindowBindingHandler {
+                      public WindowBindingHandler,
+                      public ImeCompositionHandler::Delegate {
  public:
   // Create flutter Window for use as child window
   FlutterWindow(int width,
@@ -125,16 +127,16 @@ class FlutterWindow : public KeyboardManager::WindowDelegate,
                      KeyEventCallback callback) override;
 
   // Called when IME composing begins.
-  virtual void OnComposeBegin();
+  void OnComposeBegin() override;
 
   // Called when IME composing text is committed.
-  virtual void OnComposeCommit();
+  void OnComposeCommit() override;
 
   // Called when IME composing ends.
-  virtual void OnComposeEnd();
+  void OnComposeEnd() override;
 
   // Called when IME composing text or cursor position changes.
-  virtual void OnComposeChange(const std::u16string& text, int cursor_pos);
+  void OnComposeChange(const std::u16string& text, int cursor_pos) override;
 
   // |FlutterWindowBindingHandler|
   virtual void OnCursorRectUpdated(const Rect& rect) override;
@@ -279,6 +281,9 @@ class FlutterWindow : public KeyboardManager::WindowDelegate,
   // Returns the current pixel per scroll tick value.
   virtual float GetScrollOffsetMultiplier();
 
+  // |ImeCompositionHandler::Delegate|
+  TextInputManager* GetTextInputManager() override;
+
   // Delegate to a alert_node_ used to set the announcement text.
   std::unique_ptr<AlertPlatformNodeDelegate> alert_delegate_;
 
@@ -320,36 +325,17 @@ class FlutterWindow : public KeyboardManager::WindowDelegate,
   // Retrieves a class instance pointer for |window|
   static FlutterWindow* GetThisFromHandle(HWND const window) noexcept;
 
-  // Activates tracking for a "mouse leave" event.
-  void TrackMouseLeaveEvent(HWND hwnd);
-
   // Stores new width and height and calls |OnResize| to notify inheritors
   void HandleResize(UINT width, UINT height);
-
-  // Updates the cached scroll_offset_multiplier_ value based off OS settings.
-  void UpdateScrollOffsetMultiplier();
 
   // Creates the ax_fragment_root_, alert_delegate_ and alert_node_ if they do
   // not yet exist.
   // Once set, they are not reset to nullptr.
   void CreateAxFragmentRoot();
 
-  // Returns true if the next WM_IME_COMPOSITION message queued for this window
-  // carries a result string (GCS_RESULTSTR).
-  bool HasQueuedImeResult();
-
-  // Begins an IME composition.
-  void BeginImeComposition();
-
-  // Ends the current IME composition.
-  void EndImeComposition();
-
   // A pointer to a FlutterWindowsView that can be used to update engine
   // windowing and input state.
   WindowBindingHandlerDelegate* binding_handler_delegate_ = nullptr;
-
-  // The cursor rect set by Flutter.
-  RECT cursor_rect_;
 
   // The window receives resize and focus messages before its view is set, so
   // these values cache the state of the window in the meantime so that the
@@ -361,40 +347,11 @@ class FlutterWindow : public KeyboardManager::WindowDelegate,
   int current_width_ = 0;
   int current_height_ = 0;
 
-  // Holds the conversion factor from lines scrolled to pixels scrolled.
-  float scroll_offset_multiplier_;
-
   // Member variable to hold window handle.
   HWND window_handle_ = nullptr;
 
   // Member variable to hold the window title.
   std::wstring window_class_name_;
-
-  // Set to true to be notified when the mouse leaves the window.
-  bool tracking_mouse_leave_ = false;
-
-  // Keeps track of the last key code produced by a WM_KEYDOWN or WM_SYSKEYDOWN
-  // message.
-  int keycode_for_char_message_ = 0;
-
-  // True while an IME composition is in progress.
-  bool ime_composing_ = false;
-
-  // True if the composition in progress was begun by a WM_IME_COMPOSITION
-  // message that arrived without WM_IME_STARTCOMPOSITION.
-  bool ime_composing_implicitly_ = false;
-
-  // True if WM_IME_ENDCOMPOSITION arrived while the WM_IME_COMPOSITION message
-  // carrying the result string was still queued. The composition ends once
-  // that message has been processed.
-  bool ime_end_composition_deferred_ = false;
-
-  // Keeps track of the last mouse coordinates by a WM_MOUSEMOVE message.
-  double mouse_x_ = 0;
-  double mouse_y_ = 0;
-
-  // Generates touch point IDs for touch events.
-  SequentialIdGenerator touch_id_generator_;
 
   // Provides access to the list of available displays.
   std::shared_ptr<DisplayManagerWin32> display_manager_;
@@ -406,11 +363,77 @@ class FlutterWindow : public KeyboardManager::WindowDelegate,
   // Manages IME state.
   std::unique_ptr<TextInputManager> text_input_manager_;
 
-  // Manages IME state.
-  std::unique_ptr<KeyboardManager> keyboard_manager_;
+  class PointerInputDelegate : public PointerInputHandler::Delegate {
+   public:
+    explicit PointerInputDelegate(FlutterWindow* window) : window_(window) {}
 
-  // Used for temporarily storing the WM_TOUCH-provided touch points.
-  std::vector<TOUCHINPUT> touch_points_;
+    HWND GetWindowHandle() override { return window_->window_handle_; }
+
+    float GetScrollOffsetMultiplier() override {
+      return window_->GetScrollOffsetMultiplier();
+    }
+
+    void OnPointerMove(double x,
+                       double y,
+                       FlutterPointerDeviceKind device_kind,
+                       int32_t device_id,
+                       uint64_t buttons,
+                       uint32_t rotation,
+                       uint32_t pressure,
+                       int modifiers_state) override {
+      window_->OnPointerMove(x, y, device_kind, device_id, buttons, rotation,
+                             pressure, modifiers_state);
+    }
+
+    void OnPointerDown(double x,
+                       double y,
+                       FlutterPointerDeviceKind device_kind,
+                       int32_t device_id,
+                       uint64_t buttons,
+                       uint32_t rotation,
+                       uint32_t pressure) override {
+      window_->OnPointerDown(x, y, device_kind, device_id, buttons, rotation,
+                             pressure);
+    }
+
+    void OnPointerUp(double x,
+                     double y,
+                     FlutterPointerDeviceKind device_kind,
+                     int32_t device_id,
+                     uint64_t buttons) override {
+      window_->OnPointerUp(x, y, device_kind, device_id, buttons);
+    }
+
+    void OnPointerLeave(double x,
+                        double y,
+                        FlutterPointerDeviceKind device_kind,
+                        int32_t device_id) override {
+      window_->OnPointerLeave(x, y, device_kind, device_id);
+    }
+
+    void OnScroll(double delta_x,
+                  double delta_y,
+                  FlutterPointerDeviceKind device_kind,
+                  int32_t device_id) override {
+      window_->OnScroll(delta_x, delta_y, device_kind, device_id);
+    }
+
+   private:
+    FlutterWindow* window_;
+  };
+
+  // Handles Win32 IME composition messages.
+  std::unique_ptr<ImeCompositionHandler> ime_composition_handler_;
+
+  // Bridges PointerInputHandler to FlutterWindow without routing
+  // GetWindowHandle() through WindowBindingHandler's virtual override.
+  PointerInputDelegate pointer_input_delegate_{this};
+
+  // Handles Win32 pointer, mouse, and scroll messages.
+  std::unique_ptr<PointerInputHandler> pointer_input_handler_;
+
+  // Manages keyboard state.
+  std::unique_ptr<KeyboardManager> keyboard_manager_;
 
   // Implements IRawElementProviderFragmentRoot when UIA is enabled.
   std::unique_ptr<ui::AXFragmentRootWin> ax_fragment_root_;

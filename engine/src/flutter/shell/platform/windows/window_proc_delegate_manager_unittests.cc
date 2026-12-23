@@ -49,6 +49,19 @@ bool TestWindowProcCallback2(HWND hwnd,
                                 result);
 }
 
+FLUTTER_NOINLINE
+bool TestWindowProcCallback3(HWND hwnd,
+                             UINT message,
+                             WPARAM wparam,
+                             LPARAM lparam,
+                             void* user_data,
+                             LRESULT* result) {
+  volatile int marker = 3;
+  (void)marker;
+  return TestWindowProcCallback(hwnd, message, wparam, lparam, user_data,
+                                result);
+}
+
 }  // namespace
 
 TEST(WindowProcDelegateManagerTest, CallsCorrectly) {
@@ -204,6 +217,99 @@ TEST(WindowProcDelegateManagerTest, Unregister) {
 
   EXPECT_FALSE(result);
   EXPECT_FALSE(called);
+}
+
+TEST(WindowProcDelegateManagerTest, ReentrantUnregisterSelfDuringDispatch) {
+  WindowProcDelegateManager manager;
+
+  bool called_a = false;
+  bool called_b = false;
+  TestWindowProcDelegate delegate_a = [&](HWND hwnd, UINT message,
+                                          WPARAM wparam, LPARAM lparam) {
+    called_a = true;
+    manager.UnregisterTopLevelWindowProcDelegate(TestWindowProcCallback);
+    return std::optional<LRESULT>();
+  };
+  TestWindowProcDelegate delegate_b = [&](HWND hwnd, UINT message,
+                                          WPARAM wparam, LPARAM lparam) {
+    called_b = true;
+    return std::optional<LRESULT>(42);
+  };
+
+  manager.RegisterTopLevelWindowProcDelegate(TestWindowProcCallback,
+                                             &delegate_a);
+  manager.RegisterTopLevelWindowProcDelegate(TestWindowProcCallback2,
+                                             &delegate_b);
+
+  auto result = manager.OnTopLevelWindowProc(nullptr, 0, 0, 0);
+  EXPECT_TRUE(called_a);
+  EXPECT_TRUE(called_b);
+  EXPECT_EQ(result, 42);
+}
+
+TEST(WindowProcDelegateManagerTest, ReentrantUnregisterOtherDuringDispatch) {
+  WindowProcDelegateManager manager;
+
+  bool called_a = false;
+  bool called_b = false;
+  TestWindowProcDelegate delegate_a = [&](HWND hwnd, UINT message,
+                                          WPARAM wparam, LPARAM lparam) {
+    called_a = true;
+    manager.UnregisterTopLevelWindowProcDelegate(TestWindowProcCallback2);
+    return std::optional<LRESULT>();
+  };
+  TestWindowProcDelegate delegate_b = [&](HWND hwnd, UINT message,
+                                          WPARAM wparam, LPARAM lparam) {
+    called_b = true;
+    return std::optional<LRESULT>(99);
+  };
+
+  manager.RegisterTopLevelWindowProcDelegate(TestWindowProcCallback,
+                                             &delegate_a);
+  manager.RegisterTopLevelWindowProcDelegate(TestWindowProcCallback2,
+                                             &delegate_b);
+
+  auto result = manager.OnTopLevelWindowProc(nullptr, 0, 0, 0);
+  EXPECT_TRUE(called_a);
+  EXPECT_FALSE(called_b);
+  EXPECT_FALSE(result.has_value());
+}
+
+TEST(WindowProcDelegateManagerTest, ReentrantRegisterDuringDispatch) {
+  WindowProcDelegateManager manager;
+
+  bool called_a = false;
+  bool called_b = false;
+  bool called_c = false;
+  TestWindowProcDelegate delegate_c = [&](HWND hwnd, UINT message,
+                                          WPARAM wparam, LPARAM lparam) {
+    called_c = true;
+    return std::optional<LRESULT>();
+  };
+  TestWindowProcDelegate delegate_a = [&](HWND hwnd, UINT message,
+                                          WPARAM wparam, LPARAM lparam) {
+    called_a = true;
+    // Register several times or a new delegate to test vector growth.
+    manager.RegisterTopLevelWindowProcDelegate(TestWindowProcCallback3,
+                                               &delegate_c);
+    return std::optional<LRESULT>();
+  };
+  TestWindowProcDelegate delegate_b = [&](HWND hwnd, UINT message,
+                                          WPARAM wparam, LPARAM lparam) {
+    called_b = true;
+    return std::optional<LRESULT>(7);
+  };
+
+  manager.RegisterTopLevelWindowProcDelegate(TestWindowProcCallback,
+                                             &delegate_a);
+  manager.RegisterTopLevelWindowProcDelegate(TestWindowProcCallback2,
+                                             &delegate_b);
+
+  auto result = manager.OnTopLevelWindowProc(nullptr, 0, 0, 0);
+  EXPECT_TRUE(called_a);
+  EXPECT_TRUE(called_b);
+  EXPECT_FALSE(called_c);
+  EXPECT_EQ(result, 7);
 }
 
 }  // namespace testing

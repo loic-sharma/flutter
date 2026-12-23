@@ -96,6 +96,21 @@ class TextInputPlugin {
       const flutter::MethodCall<rapidjson::Document>& method_call,
       std::unique_ptr<flutter::MethodResult<rapidjson::Document>> result);
 
+  // Method call handlers for |HandleMethodCall|. Each returns true on success
+  // or reports an error to |result| and returns false.
+  bool HandleClearClient(flutter::MethodResult<rapidjson::Document>* result);
+  bool HandleSetClient(const rapidjson::Document* arguments,
+                       flutter::MethodResult<rapidjson::Document>* result);
+  bool HandleSetEditingState(
+      const rapidjson::Document* arguments,
+      flutter::MethodResult<rapidjson::Document>* result);
+  bool HandleSetMarkedTextRect(
+      const rapidjson::Document* arguments,
+      flutter::MethodResult<rapidjson::Document>* result);
+  bool HandleSetEditableSizeAndTransform(
+      const rapidjson::Document* arguments,
+      flutter::MethodResult<rapidjson::Document>* result);
+
   // Returns the composing rect, or if IME composing mode is not active, the
   // cursor rect in the PipelineOwner root coordinate system.
   Rect GetCursorRect() const;

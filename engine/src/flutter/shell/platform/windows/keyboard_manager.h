@@ -11,6 +11,8 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
+#include <vector>
 
 #include "flutter/fml/macros.h"
 
@@ -136,12 +138,9 @@ class KeyboardManager {
     std::vector<Win32Message> session;
   };
 
-  virtual void RedispatchEvent(std::unique_ptr<PendingEvent> event);
+  virtual void RedispatchEvent(std::shared_ptr<PendingEvent> event);
 
  private:
-  using OnKeyCallback =
-      std::function<void(std::unique_ptr<PendingEvent>, bool)>;
-
   struct PendingText {
     bool ready;
     std::u16string content;
@@ -162,7 +161,7 @@ class KeyboardManager {
   //
   // The `callback` is constructed by |ProcessNextEvent| to start the next
   // event, and must be called exactly once.
-  void PerformProcessEvent(std::unique_ptr<PendingEvent> event,
+  void PerformProcessEvent(std::shared_ptr<PendingEvent> event,
                            std::function<void()> callback);
 
   // Handle the result of |WindowDelegate::OnKey|, possibly dispatching the text
@@ -170,7 +169,7 @@ class KeyboardManager {
   //
   // The `pending_text` is either a valid iterator of `pending_texts`, or its
   // end(). In the latter case, this OnKey message does not contain a text.
-  void HandleOnKeyResult(std::unique_ptr<PendingEvent> event,
+  void HandleOnKeyResult(std::shared_ptr<PendingEvent> event,
                          bool framework_handled);
 
   // Dispatch the text content of a |PendingEvent| to |WindowDelegate::OnText|.
@@ -220,7 +219,7 @@ class KeyboardManager {
   //
   // Only one message is processed at a time. The next one will not start
   // until the framework has responded to the previous message.
-  std::deque<std::unique_ptr<PendingEvent>> pending_events_;
+  std::deque<std::shared_ptr<PendingEvent>> pending_events_;
 
   // Whether a message is being processed.
   std::atomic<bool> processing_event_;

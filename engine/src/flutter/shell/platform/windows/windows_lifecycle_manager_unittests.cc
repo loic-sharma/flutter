@@ -80,5 +80,73 @@ TEST_F(WindowsLifecycleManagerTest, StateTransitions) {
   EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kHidden);
 }
 
+TEST_F(WindowsLifecycleManagerTest, ExternalWindowMessageTransitions) {
+  FlutterWindowsEngineBuilder builder{GetContext()};
+  std::unique_ptr<FlutterWindowsEngine> engine = builder.Build();
+
+  WindowsLifecycleManager manager{engine.get()};
+  HWND ext_win = reinterpret_cast<HWND>(10);
+
+  manager.SetLifecycleState(AppLifecycleState::kHidden);
+
+  EXPECT_FALSE(manager.ExternalWindowMessage(ext_win, WM_SHOWWINDOW, TRUE, 0)
+                   .has_value());
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kInactive);
+
+  EXPECT_FALSE(
+      manager.ExternalWindowMessage(ext_win, WM_SETFOCUS, 0, 0).has_value());
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kResumed);
+
+  EXPECT_FALSE(
+      manager.ExternalWindowMessage(ext_win, WM_KILLFOCUS, 0, 0).has_value());
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kInactive);
+
+  EXPECT_FALSE(
+      manager.ExternalWindowMessage(ext_win, WM_SIZE, SIZE_MINIMIZED, 0)
+          .has_value());
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kHidden);
+
+  EXPECT_FALSE(manager.ExternalWindowMessage(ext_win, WM_SIZE, SIZE_RESTORED, 0)
+                   .has_value());
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kInactive);
+
+  EXPECT_FALSE(
+      manager.ExternalWindowMessage(ext_win, WM_DESTROY, 0, 0).has_value());
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kHidden);
+}
+
+TEST_F(WindowsLifecycleManagerTest, WindowProcStateTransitions) {
+  FlutterWindowsEngineBuilder builder{GetContext()};
+  std::unique_ptr<FlutterWindowsEngine> engine = builder.Build();
+
+  WindowsLifecycleManager manager{engine.get()};
+  HWND win = reinterpret_cast<HWND>(20);
+  LRESULT result = 0;
+
+  manager.SetLifecycleState(AppLifecycleState::kHidden);
+
+  EXPECT_FALSE(manager.WindowProc(win, WM_SHOWWINDOW, TRUE, 0, &result));
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kInactive);
+
+  EXPECT_FALSE(manager.WindowProc(win, WM_SIZE, SIZE_MINIMIZED, 0, &result));
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kHidden);
+
+  EXPECT_FALSE(manager.WindowProc(win, WM_SIZE, SIZE_MAXIMIZED, 0, &result));
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kInactive);
+
+  EXPECT_FALSE(manager.WindowProc(win, WM_DESTROY, 0, 0, &result));
+  WaitUntilUpdated(manager);
+  EXPECT_EQ(manager.GetLifecycleState(), AppLifecycleState::kHidden);
+}
+
 }  // namespace testing
 }  // namespace flutter

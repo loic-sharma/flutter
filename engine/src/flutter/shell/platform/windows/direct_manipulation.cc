@@ -75,9 +75,9 @@ HRESULT DirectManipulationEventHandler::OnViewportStatusChanged(
   }
   during_inertia_ = current == DIRECTMANIPULATION_INERTIA;
   if (current == DIRECTMANIPULATION_RUNNING) {
-    IDirectManipulationContent* content;
+    Microsoft::WRL::ComPtr<IDirectManipulationContent> content;
     HRESULT hr = viewport->GetPrimaryContent(IID_PPV_ARGS(&content));
-    if (SUCCEEDED(hr)) {
+    if (SUCCEEDED(hr) && content) {
       float transform[6];
       hr = content->GetContentTransform(transform, ARRAYSIZE(transform));
       if (SUCCEEDED(hr)) {
@@ -290,7 +290,12 @@ void DirectManipulationOwner::Update() {
               FORMAT_MESSAGE_IGNORE_INSERTS,
           NULL, error, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
           reinterpret_cast<LPWSTR>(&message), 0, NULL);
-      FML_LOG(ERROR) << WCharBufferToString(message);
+      if (size > 0 && message != nullptr) {
+        FML_LOG(ERROR) << WCharBufferToString(message);
+      }
+      if (message != nullptr) {
+        LocalFree(message);
+      }
     }
   }
 }

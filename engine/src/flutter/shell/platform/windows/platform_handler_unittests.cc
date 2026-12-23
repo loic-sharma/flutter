@@ -5,8 +5,11 @@
 #include "flutter/shell/platform/windows/platform_handler.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
 
 #include "flutter/fml/macros.h"
+#include "flutter/shell/platform/common/client_wrapper/include/flutter/method_result_functions.h"
 #include "flutter/shell/platform/common/json_method_codec.h"
 #include "flutter/shell/platform/windows/flutter_windows_view.h"
 #include "flutter/shell/platform/windows/testing/engine_modifier.h"
@@ -543,6 +546,97 @@ TEST_F(PlatformHandlerTest, SystemExitApplicationCancelableExit) {
   EXPECT_EQ(result, "[{\"response\":\"cancel\"}]");
   EXPECT_TRUE(called_cancel);
   EXPECT_EQ(exit_code, 2);
+}
+
+TEST_F(PlatformHandlerTest, RejectsNullAndMalformedArguments) {
+  UseHeadlessEngine();
+
+  TestBinaryMessenger messenger;
+  PlatformHandler platform_handler(&messenger, engine());
+
+  // Missing args (null arguments() pointer).
+  EXPECT_EQ(
+      SimulatePlatformMessage(&messenger, "{\"method\":\"Clipboard.getData\"}"),
+      "[\"Clipboard error\",\"Unknown clipboard format\",null]");
+  EXPECT_EQ(SimulatePlatformMessage(&messenger,
+                                    "{\"method\":\"Clipboard.hasStrings\"}"),
+            "[\"Clipboard error\",\"Unknown clipboard format\",null]");
+  EXPECT_EQ(
+      SimulatePlatformMessage(&messenger, "{\"method\":\"Clipboard.setData\"}"),
+      "[\"Clipboard error\",\"Unknown clipboard format\",null]");
+  EXPECT_EQ(SimulatePlatformMessage(&messenger,
+                                    "{\"method\":\"System.exitApplication\"}"),
+            "[\"ExitApplication error\",\"Invalid application exit "
+            "request\",null]");
+  EXPECT_EQ(
+      SimulatePlatformMessage(&messenger, "{\"method\":\"SystemSound.play\"}"),
+      "[\"Bad Arguments\",\"Expected string argument\",null]");
+
+  // Wrong JSON types.
+  EXPECT_EQ(SimulatePlatformMessage(
+                &messenger, "{\"method\":\"Clipboard.getData\",\"args\":123}"),
+            "[\"Clipboard error\",\"Unknown clipboard format\",null]");
+  EXPECT_EQ(SimulatePlatformMessage(
+                &messenger,
+                "{\"method\":\"Clipboard.hasStrings\",\"args\":[\"text/"
+                "plain\"]}"),
+            "[\"Clipboard error\",\"Unknown clipboard format\",null]");
+  EXPECT_EQ(
+      SimulatePlatformMessage(
+          &messenger,
+          "{\"method\":\"Clipboard.setData\",\"args\":\"not_an_object\"}"),
+      "[\"Clipboard error\",\"Unknown clipboard format\",null]");
+  EXPECT_EQ(
+      SimulatePlatformMessage(
+          &messenger,
+          "{\"method\":\"System.exitApplication\",\"args\":\"required\"}"),
+      "[\"ExitApplication error\",\"Invalid application exit "
+      "request\",null]");
+  EXPECT_EQ(SimulatePlatformMessage(
+                &messenger, "{\"method\":\"SystemSound.play\",\"args\":42}"),
+            "[\"Bad Arguments\",\"Expected string argument\",null]");
+}
+
+TEST_F(PlatformHandlerTest, GetPlainTextUsesKeyLengthForNonNullTerminatedView) {
+  UseHeadlessEngine();
+
+  class TestPlatformHandler : public PlatformHandler {
+   public:
+    using PlatformHandler::GetPlainText;
+    using PlatformHandler::PlatformHandler;
+  };
+
+  TestBinaryMessenger messenger;
+  TestPlatformHandler platform_handler(&messenger, engine(), []() {
+    auto clipboard = std::make_unique<MockScopedClipboard>();
+    EXPECT_CALL(*clipboard.get(), Open)
+        .Times(1)
+        .WillOnce(Return(kErrorSuccess));
+    EXPECT_CALL(*clipboard.get(), HasString).Times(1).WillOnce(Return(true));
+    EXPECT_CALL(*clipboard.get(), GetString)
+        .Times(1)
+        .WillOnce(Return(std::wstring(L"value")));
+    return clipboard;
+  });
+
+  const std::string backing = "text_trailing_garbage";
+  std::string_view key_slice(backing.data(), 4);
+  ASSERT_EQ(key_slice, "text");
+
+  bool success = false;
+  auto result = std::make_unique<MethodResultFunctions<rapidjson::Document>>(
+      [&success, &backing](const rapidjson::Document* doc) {
+        success = true;
+        ASSERT_NE(doc, nullptr);
+        ASSERT_TRUE(doc->IsObject());
+        EXPECT_TRUE(doc->HasMember("text"));
+        EXPECT_FALSE(doc->HasMember(backing.c_str()));
+        EXPECT_STREQ((*doc)["text"].GetString(), "value");
+      },
+      nullptr, nullptr);
+
+  platform_handler.GetPlainText(std::move(result), key_slice);
+  EXPECT_TRUE(success);
 }
 
 }  // namespace testing

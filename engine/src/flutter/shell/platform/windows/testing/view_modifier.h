@@ -22,7 +22,7 @@ class ViewModifier {
   // Modifications are to the view, and will last for the lifetime of the
   // view unless overwritten again.
   void SetSurface(std::unique_ptr<egl::WindowSurface> surface) {
-    view_->surface_ = std::move(surface);
+    view_->render_surface_manager_->SetSurfaceForTesting(std::move(surface));
   }
 
  private:

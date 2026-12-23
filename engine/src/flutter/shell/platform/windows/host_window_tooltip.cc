@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <memory>
 #include "flutter/shell/platform/windows/flutter_windows_view_controller.h"
+#include "flutter/shell/platform/windows/host_window_positioning.h"
 #include "shell/platform/windows/window_manager.h"
 
 namespace flutter {
@@ -59,35 +60,20 @@ WindowRect HostWindowTooltip::GetWorkArea() const {
 }
 
 void HostWindowTooltip::UpdatePosition() {
-  RECT parent_client_rect;
-  GetClientRect(parent_, &parent_client_rect);
+  std::optional<WindowRect> const rect =
+      HostWindowPositioning::ComputeWindowPosition(
+          parent_, WindowSize{physical_width_, physical_height_}, GetWorkArea(),
+          isolate_, get_position_callback_);
+  if (!rect) {
+    return;
+  }
 
-  // Convert top-left and bottom-right points to screen coordinates.
-  POINT parent_top_left = {parent_client_rect.left, parent_client_rect.top};
-  POINT parent_bottom_right = {parent_client_rect.right,
-                               parent_client_rect.bottom};
-
-  ClientToScreen(parent_, &parent_top_left);
-  ClientToScreen(parent_, &parent_bottom_right);
-
-  // Get monitor from HWND and usable work area.
-  HMONITOR monitor = MonitorFromWindow(parent_, MONITOR_DEFAULTTONEAREST);
-  WindowRect work_area = GetWorkArea();
-
-  IsolateScope scope(isolate_);
-  WindowRect rect{};
-  get_position_callback_(WindowSize{physical_width_, physical_height_},
-                         WindowRect{parent_top_left.x, parent_top_left.y,
-                                    parent_bottom_right.x - parent_top_left.x,
-                                    parent_bottom_right.y - parent_top_left.y},
-                         work_area, rect);
-
-  SetWindowPos(window_handle_, nullptr, rect.left, rect.top, rect.width,
-               rect.height, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+  SetWindowPos(window_handle_, nullptr, rect->left, rect->top, rect->width,
+               rect->height, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 
   // The positioner constrained the dimensions more than current size, apply
   // positioner constraints.
-  if (rect.width < physical_width_ || rect.height < physical_height_) {
+  if (rect->width < physical_width_ || rect->height < physical_height_) {
     auto metrics_event = view_controller_->view()->CreateWindowMetricsEvent();
     view_controller_->engine()->SendWindowMetricsEvent(metrics_event);
   }
@@ -109,7 +95,6 @@ LRESULT HostWindowTooltip::HandleMessage(HWND hwnd,
     case WM_ACTIVATE:
       // Immediately deactivate if somehow activated
       if (LOWORD(wparam) != WA_INACTIVE) {
-        HWND hFocus = GetFocus();
         SetFocus(nullptr);
       }
       break;

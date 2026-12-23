@@ -110,5 +110,66 @@ TEST(SystemUtils, Prefer24HourTimeHandles24Hour) {
   EXPECT_TRUE(Prefer24HourTime(L"HH:mm:ss"));
 }
 
+TEST(SystemUtils, GetPreferredLanguagesHandlesEmptyBuffer) {
+  MockWindowsProcTable proc_table;
+  EXPECT_CALL(proc_table, GetThreadPreferredUILanguages)
+      .WillRepeatedly(
+          [](DWORD flags, PULONG count, PZZWSTR languages, PULONG size) {
+            if (languages == nullptr) {
+              *size = 0;
+              *count = 0;
+            }
+            return TRUE;
+          });
+  EXPECT_TRUE(GetPreferredLanguages(proc_table).empty());
+}
+
+TEST(SystemUtils, GetPreferredLanguagesHandlesFailure) {
+  MockWindowsProcTable proc_table;
+  EXPECT_CALL(proc_table, GetThreadPreferredUILanguages)
+      .WillRepeatedly([](DWORD flags, PULONG count, PZZWSTR languages,
+                         PULONG size) { return FALSE; });
+  EXPECT_TRUE(GetPreferredLanguages(proc_table).empty());
+}
+
+TEST(SystemUtils, GetPreferredLanguagesHandlesMultipleLanguages) {
+  MockWindowsProcTable proc_table;
+  EXPECT_CALL(proc_table, GetThreadPreferredUILanguages)
+      .WillRepeatedly(
+          [](DWORD flags, PULONG count, PZZWSTR languages, PULONG size) {
+            static const wchar_t langs[] = L"en-US\0fr-FR\0";
+            static const size_t langs_len = sizeof(langs) / sizeof(wchar_t);
+            if (languages == nullptr) {
+              *size = langs_len;
+              *count = 2;
+            } else if (*size >= langs_len) {
+              memcpy(languages, langs, langs_len * sizeof(wchar_t));
+            }
+            return TRUE;
+          });
+  std::vector<std::wstring> languages = GetPreferredLanguages(proc_table);
+  ASSERT_EQ(languages.size(), 2u);
+  EXPECT_EQ(languages[0], L"en-US");
+  EXPECT_EQ(languages[1], L"fr-FR");
+}
+
+TEST(SystemUtils, ParseLanguageNameEmptyAndSupplementalOnly) {
+  LanguageInfo empty_info = ParseLanguageName(L"");
+  EXPECT_TRUE(empty_info.language.empty());
+  EXPECT_TRUE(empty_info.script.empty());
+  EXPECT_TRUE(empty_info.region.empty());
+
+  LanguageInfo supplemental_info = ParseLanguageName(L"x-foo");
+  EXPECT_TRUE(supplemental_info.language.empty());
+  EXPECT_TRUE(supplemental_info.script.empty());
+  EXPECT_TRUE(supplemental_info.region.empty());
+}
+
+TEST(SystemUtils, GetUserTimeFormatHasNoTrailingNulls) {
+  std::wstring time_format = GetUserTimeFormat();
+  EXPECT_FALSE(time_format.empty());
+  EXPECT_EQ(time_format.size(), wcslen(time_format.c_str()));
+}
+
 }  // namespace testing
 }  // namespace flutter

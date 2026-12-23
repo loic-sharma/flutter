@@ -9,9 +9,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <unordered_map>
-#include <utility>
-#include <vector>
 
 #include "flutter/fml/closure.h"
 #include "flutter/fml/macros.h"
@@ -20,7 +17,9 @@
 #include "flutter/shell/platform/embedder/embedder.h"
 #include "flutter/shell/platform/windows/accessibility_bridge_windows.h"
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
+#include "flutter/shell/platform/windows/pointer_tracker.h"
 #include "flutter/shell/platform/windows/public/flutter_windows.h"
+#include "flutter/shell/platform/windows/render_surface_manager.h"
 #include "flutter/shell/platform/windows/window_binding_handler.h"
 #include "flutter/shell/platform/windows/window_binding_handler_delegate.h"
 #include "flutter/shell/platform/windows/window_state.h"
@@ -301,93 +300,9 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate {
   // Allows setting the surface in tests.
   friend class ViewModifier;
 
-  // Struct holding the state of an individual pointer. The engine doesn't keep
-  // track of which buttons have been pressed, so it's the embedding's
-  // responsibility.
-  struct PointerState {
-    // The device kind.
-    FlutterPointerDeviceKind device_kind = kFlutterPointerDeviceKindMouse;
-
-    // A virtual pointer ID that is unique across all device kinds.
-    int32_t pointer_id = 0;
-
-    // True if the last event sent to Flutter had at least one button pressed.
-    bool flutter_state_is_down = false;
-
-    // True if kAdd has been sent to Flutter. Used to determine whether
-    // to send a kAdd event before sending an incoming pointer event, since
-    // Flutter expects pointers to be added before events are sent for them.
-    bool flutter_state_is_added = false;
-
-    // The currently pressed buttons, as represented in FlutterPointerEvent.
-    uint64_t buttons = 0;
-
-    // The x position where the last pan/zoom started.
-    double pan_zoom_start_x = 0;
-
-    // The y position where the last pan/zoom started.
-    double pan_zoom_start_y = 0;
-
-    // The clockwise rotation of the current pointer, from 0-359.
-    uint32_t rotation = 0;
-
-    // The pressure of the current pointer from 0-1024.
-    uint32_t pressure = 0;
-  };
-
-  // States a resize event can be in.
-  enum class ResizeState {
-    // When a resize event has started but is in progress.
-    kResizeStarted,
-    // After a resize event starts and the framework has been notified to
-    // generate a frame for the right size.
-    kFrameGenerated,
-    // Default state for when no resize is in progress. Also used to indicate
-    // that during a resize event, a frame with the right size has been rendered
-    // and the buffers have been swapped.
-    kDone,
-  };
-
-  // Resize the surface to the desired size.
-  //
-  // If the dimensions have changed, this destroys the original surface and
-  // creates a new one.
-  //
-  // This must be run on the raster thread. This binds the surface to the
-  // current thread.
-  //
-  // Width and height are the surface's desired physical pixel dimensions.
-  bool ResizeRenderSurface(size_t width, size_t height);
-
   // Sends a window metrics update to the Flutter engine using current window
   // dimensions in physical pixels.
   void SendWindowMetrics(size_t width, size_t height, double pixel_ratio) const;
-
-  // Reports a mouse movement to Flutter engine.
-  void SendPointerMove(double x, double y, PointerState* state);
-
-  // Reports mouse press to Flutter engine.
-  void SendPointerDown(double x, double y, PointerState* state);
-
-  // Reports mouse release to Flutter engine.
-  void SendPointerUp(double x, double y, PointerState* state);
-
-  // Reports mouse left the window client area.
-  //
-  // Win32 api doesn't have "mouse enter" event. Therefore, there is no
-  // SendPointerEnter method. A mouse enter event is tracked then the "move"
-  // event is called.
-  void SendPointerLeave(double x, double y, PointerState* state);
-
-  void SendPointerPanZoomStart(int32_t device_id, double x, double y);
-
-  void SendPointerPanZoomUpdate(int32_t device_id,
-                                double pan_x,
-                                double pan_y,
-                                double scale,
-                                double rotation);
-
-  void SendPointerPanZoomEnd(int32_t device_id);
 
   // Reports a keyboard character to Flutter engine.
   void SendText(const std::u16string&);
@@ -430,40 +345,9 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate {
   // input method such as in CJK text input.
   void SendComposeChange(const std::u16string& text, int cursor_pos);
 
-  // Reports scroll wheel events to Flutter engine.
-  void SendScroll(double x,
-                  double y,
-                  double delta_x,
-                  double delta_y,
-                  int scroll_offset_multiplier,
-                  FlutterPointerDeviceKind device_kind,
-                  int32_t device_id);
-
-  // Reports scroll inertia cancel events to Flutter engine.
-  void SendScrollInertiaCancel(int32_t device_id, double x, double y);
-
-  // Creates a PointerState object unless it already exists.
-  PointerState* GetOrCreatePointerState(FlutterPointerDeviceKind device_kind,
-                                        int32_t device_id);
-
-  // Sets |event_data|'s phase to either kMove or kHover depending on the
-  // current primary mouse button state.
-  void SetEventPhaseFromCursorButtonState(FlutterPointerEvent* event_data,
-                                          const PointerState* state) const;
-
-  // Sends a pointer event to the Flutter engine based on given data.  Since
-  // all input messages are passed in physical pixel values, no translation is
-  // needed before passing on to engine.
-  void SendPointerEventWithData(const FlutterPointerEvent& event_data,
-                                PointerState* state);
-
   // Fires |first_frame_callback_| on the platform thread if set, then clears
   // it. Called from the raster thread after a frame is presented.
   void FireFirstFrameCallbackIfSet();
-
-  // If true, rendering to the window should synchronize with the vsync
-  // to prevent screen tearing.
-  bool NeedsVsync() const;
 
   // Gets the constraints for this view.
   BoxConstraints GetConstraints() const;
@@ -474,35 +358,14 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate {
   // The engine associated with this view.
   FlutterWindowsEngine* engine_ = nullptr;
 
-  // Mocks win32 APIs.
-  std::shared_ptr<WindowsProcTable> windows_proc_table_;
-
-  // The EGL surface backing the view.
-  //
-  // Null if using software rasterization, the surface hasn't been created yet,
-  // or if surface creation failed.
-  std::unique_ptr<egl::WindowSurface> surface_ = nullptr;
-
-  // Keeps track of pointer states in relation to the window.
-  std::unordered_map<int32_t, std::unique_ptr<PointerState>> pointer_states_;
-
   // Currently configured WindowBindingHandler for view.
   std::unique_ptr<WindowBindingHandler> binding_handler_;
 
-  // Protects resize_status_, resize_target_width_ and resize_target_height_.
-  std::mutex resize_mutex_;
+  // Tracks pointer states and dispatches pointer events to the engine.
+  std::unique_ptr<PointerTracker> pointer_tracker_;
 
-  // Indicates the state of a window resize event. Platform thread will be
-  // blocked while this is not done. Guarded by resize_mutex_.
-  ResizeState resize_status_ = ResizeState::kDone;
-
-  // Target for the window width. Valid when resize_pending_ is set. Guarded by
-  // resize_mutex_.
-  size_t resize_target_width_ = 0;
-
-  // Target for the window width. Valid when resize_pending_ is set. Guarded by
-  // resize_mutex_.
-  size_t resize_target_height_ = 0;
+  // Manages the EGL surface and platform/raster resize synchronization.
+  std::unique_ptr<RenderSurfaceManager> render_surface_manager_;
 
   // True when flutter's semantics tree is enabled.
   bool semantics_enabled_ = false;

@@ -23,6 +23,7 @@ class CursorHandler {
  public:
   explicit CursorHandler(flutter::BinaryMessenger* messenger,
                          flutter::FlutterWindowsEngine* engine);
+  ~CursorHandler();
 
  private:
   // Called when a method is called on |channel_|;

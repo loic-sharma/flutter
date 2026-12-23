@@ -1149,5 +1149,19 @@ TEST_F(WindowsTest, EnableIAccessibleEx) {
   accessible_ex->Release();
 }
 
+TEST_F(WindowsTest, CreateViewControllerNullArgsReturnsNull) {
+  auto& context = GetContext();
+  WindowsConfigBuilder builder(context);
+  EnginePtr engine{builder.RunHeadless()};
+  ASSERT_NE(engine, nullptr);
+
+  FlutterDesktopViewControllerProperties properties = {100, 100};
+  EXPECT_EQ(FlutterDesktopEngineCreateViewController(nullptr, &properties),
+            nullptr);
+  EXPECT_EQ(FlutterDesktopEngineCreateViewController(engine.get(), nullptr),
+            nullptr);
+  EXPECT_EQ(FlutterDesktopViewControllerCreate(100, 100, nullptr), nullptr);
+}
+
 }  // namespace testing
 }  // namespace flutter

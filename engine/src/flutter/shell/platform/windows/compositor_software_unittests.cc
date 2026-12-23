@@ -220,5 +220,126 @@ TEST_F(CompositorSoftwareTest, PresentOffsetLayers) {
   ASSERT_TRUE(compositor.CollectBackingStore(&backing_store1));
 }
 
+TEST_F(CompositorSoftwareTest, PresentOffsetLayersPositiveXMin) {
+  UseEngineWithView();
+
+  CompositorSoftware compositor;
+
+  FlutterBackingStoreConfig config = {sizeof(FlutterBackingStoreConfig),
+                                      {1, 1}};
+  FlutterBackingStore backing_store0 = {sizeof(FlutterBackingStore), nullptr};
+  FlutterBackingStore backing_store1 = {sizeof(FlutterBackingStore), nullptr};
+
+  ASSERT_TRUE(compositor.CreateBackingStore(config, &backing_store0));
+  ASSERT_TRUE(compositor.CreateBackingStore(config, &backing_store1));
+
+  uint32_t pixel0 = 0xff0000ff;
+  uint32_t pixel1 = 0xffff0000;
+  std::memcpy(const_cast<void*>(backing_store0.software.allocation), &pixel0,
+              sizeof(uint32_t));
+  std::memcpy(const_cast<void*>(backing_store1.software.allocation), &pixel1,
+              sizeof(uint32_t));
+
+  // Both layers have positive X offsets, so x_min == 10 > 0.
+  FlutterLayer layer0 = {};
+  layer0.type = kFlutterLayerContentTypeBackingStore;
+  layer0.backing_store = &backing_store0;
+  layer0.offset = {10, 0};
+  layer0.size = {1, 1};
+
+  FlutterLayer layer1 = layer0;
+  layer1.backing_store = &backing_store1;
+  layer1.offset = {11, 0};
+  layer1.size = {1, 1};
+  const FlutterLayer* layer_ptr[2] = {&layer0, &layer1};
+
+  EXPECT_CALL(*view(), PresentSoftwareBitmap)
+      .WillOnce([&](const void* allocation, size_t row_bytes, size_t height) {
+        auto pixel_data = static_cast<const uint32_t*>(allocation);
+        EXPECT_EQ(row_bytes, 2 * sizeof(uint32_t));
+        EXPECT_EQ(height, 1);
+        EXPECT_EQ(pixel_data[0], 0xff0000ff);
+        EXPECT_EQ(pixel_data[1], 0xffff0000);
+        return true;
+      });
+  EXPECT_TRUE(compositor.Present(view(), layer_ptr, 2));
+
+  ASSERT_TRUE(compositor.CollectBackingStore(&backing_store0));
+  ASSERT_TRUE(compositor.CollectBackingStore(&backing_store1));
+}
+
+TEST_F(CompositorSoftwareTest, PresentOffsetLayersNegativeXMin) {
+  UseEngineWithView();
+
+  CompositorSoftware compositor;
+
+  FlutterBackingStoreConfig config = {sizeof(FlutterBackingStoreConfig),
+                                      {1, 1}};
+  FlutterBackingStore backing_store0 = {sizeof(FlutterBackingStore), nullptr};
+  FlutterBackingStore backing_store1 = {sizeof(FlutterBackingStore), nullptr};
+
+  ASSERT_TRUE(compositor.CreateBackingStore(config, &backing_store0));
+  ASSERT_TRUE(compositor.CreateBackingStore(config, &backing_store1));
+
+  uint32_t pixel0 = 0xff00ff00;
+  uint32_t pixel1 = 0xff112233;
+  std::memcpy(const_cast<void*>(backing_store0.software.allocation), &pixel0,
+              sizeof(uint32_t));
+  std::memcpy(const_cast<void*>(backing_store1.software.allocation), &pixel1,
+              sizeof(uint32_t));
+
+  // Both layers have negative X offsets, so x_min == -5 < 0.
+  FlutterLayer layer0 = {};
+  layer0.type = kFlutterLayerContentTypeBackingStore;
+  layer0.backing_store = &backing_store0;
+  layer0.offset = {-5, 0};
+  layer0.size = {1, 1};
+
+  FlutterLayer layer1 = layer0;
+  layer1.backing_store = &backing_store1;
+  layer1.offset = {-4, 0};
+  layer1.size = {1, 1};
+  const FlutterLayer* layer_ptr[2] = {&layer0, &layer1};
+
+  EXPECT_CALL(*view(), PresentSoftwareBitmap)
+      .WillOnce([&](const void* allocation, size_t row_bytes, size_t height) {
+        auto pixel_data = static_cast<const uint32_t*>(allocation);
+        EXPECT_EQ(row_bytes, 2 * sizeof(uint32_t));
+        EXPECT_EQ(height, 1);
+        EXPECT_EQ(pixel_data[0], 0xff00ff00);
+        EXPECT_EQ(pixel_data[1], 0xff112233);
+        return true;
+      });
+  EXPECT_TRUE(compositor.Present(view(), layer_ptr, 2));
+
+  ASSERT_TRUE(compositor.CollectBackingStore(&backing_store0));
+  ASSERT_TRUE(compositor.CollectBackingStore(&backing_store1));
+}
+
+TEST_F(CompositorSoftwareTest, PresentZeroOrNegativeBoundsReturnsFalse) {
+  UseEngineWithView();
+
+  CompositorSoftware compositor;
+  FlutterBackingStoreConfig config = {sizeof(FlutterBackingStoreConfig),
+                                      {0, 0}};
+  FlutterBackingStore backing_store = {sizeof(FlutterBackingStore), nullptr};
+  ASSERT_TRUE(compositor.CreateBackingStore(config, &backing_store));
+
+  FlutterLayer layer = {};
+  layer.type = kFlutterLayerContentTypeBackingStore;
+  layer.backing_store = &backing_store;
+  layer.offset = {1, 0};
+  layer.size = {0, 0};
+  const FlutterLayer* layer_ptr = &layer;
+
+  EXPECT_CALL(*view(), PresentSoftwareBitmap).Times(0);
+  EXPECT_FALSE(compositor.Present(view(), &layer_ptr, 1));
+
+  layer.size = {-2, 2};
+  EXPECT_FALSE(compositor.Present(view(), &layer_ptr, 1));
+
+  ASSERT_TRUE(compositor.CollectBackingStore(&backing_store));
+}
+
 }  // namespace testing
 }  // namespace flutter

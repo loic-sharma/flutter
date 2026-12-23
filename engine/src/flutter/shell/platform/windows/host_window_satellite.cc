@@ -11,6 +11,7 @@
 #include "flutter/shell/platform/windows/dpi_utils.h"
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
 #include "flutter/shell/platform/windows/flutter_windows_view_controller.h"
+#include "flutter/shell/platform/windows/host_window_positioning.h"
 #include "flutter/shell/platform/windows/window_proc_delegate_manager.h"
 
 namespace flutter {
@@ -90,29 +91,8 @@ WindowRect HostWindowSatellite::GetWorkArea() const {
 
 std::optional<WindowRect> HostWindowSatellite::ComputePosition(
     const WindowSize& window_size) const {
-  if (!get_position_callback_) {
-    return std::nullopt;
-  }
-
-  RECT parent_client_rect;
-  GetClientRect(parent_, &parent_client_rect);
-
-  // Convert top-left and bottom-right points to screen coordinates.
-  POINT parent_top_left = {parent_client_rect.left, parent_client_rect.top};
-  POINT parent_bottom_right = {parent_client_rect.right,
-                               parent_client_rect.bottom};
-  ClientToScreen(parent_, &parent_top_left);
-  ClientToScreen(parent_, &parent_bottom_right);
-
-  IsolateScope scope(isolate_);
-
-  WindowRect rect = {};
-  get_position_callback_(window_size,
-                         WindowRect{parent_top_left.x, parent_top_left.y,
-                                    parent_bottom_right.x - parent_top_left.x,
-                                    parent_bottom_right.y - parent_top_left.y},
-                         GetWorkAreaForWindow(parent_), rect);
-  return rect;
+  return HostWindowPositioning::ComputeWindowPosition(
+      parent_, window_size, GetWorkArea(), isolate_, get_position_callback_);
 }
 
 void HostWindowSatellite::ApplyInitialPosition() {

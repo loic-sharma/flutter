@@ -1975,5 +1975,56 @@ TEST(FlutterWindowsViewTest, FirstFrameCallbackSkippedOnFailedSoftwarePresent) {
   EXPECT_FALSE(callback_fired);
 }
 
+// Verify that a resize timeout resets resize state so ForceRedraw() recovers.
+TEST(FlutterWindowsViewTest, WindowResizeTimeoutRecoversForceRedraw) {
+  auto windows_proc_table = std::make_shared<NiceMock<MockWindowsProcTable>>();
+  std::unique_ptr<FlutterWindowsEngine> engine =
+      GetTestEngine(windows_proc_table);
+  EngineModifier engine_modifier{engine.get()};
+
+  auto egl_manager = std::make_unique<NiceMock<egl::MockManager>>();
+  auto surface = std::make_unique<NiceMock<egl::MockWindowSurface>>();
+  ON_CALL(*surface, IsValid).WillByDefault(Return(true));
+  ON_CALL(*surface, Destroy).WillByDefault(Return(true));
+
+  engine_modifier.SetEGLManager(std::move(egl_manager));
+
+  std::unique_ptr<FlutterWindowsView> view =
+      engine->CreateView(std::make_unique<NiceMock<MockWindowBindingHandler>>(),
+                         /*is_sized_to_content=*/false, BoxConstraints(),
+                         /*allow_implicit_view=*/true);
+
+  ViewModifier view_modifier{view.get()};
+  view_modifier.SetSurface(std::move(surface));
+
+  bool schedule_frame_called = false;
+  engine_modifier.embedder_api().ScheduleFrame =
+      MOCK_ENGINE_PROC(ScheduleFrame, ([&schedule_frame_called](auto engine) {
+                         schedule_frame_called = true;
+                         return kSuccess;
+                       }));
+
+  // Simulate resize timeout (no frame generated/presented).
+  EXPECT_FALSE(view->OnWindowSizeChanged(500, 500));
+
+  // ForceRedraw should recover and schedule a frame after timeout.
+  view->ForceRedraw();
+  EXPECT_TRUE(schedule_frame_called);
+}
+
+// Verify that OnFrameGenerated does not crash when is_sized_to_content is true
+// and sizing_delegate is null.
+TEST(FlutterWindowsViewTest, SizedToContentWithNullSizingDelegate) {
+  std::unique_ptr<FlutterWindowsEngine> engine = GetTestEngine();
+
+  std::unique_ptr<FlutterWindowsView> view =
+      engine->CreateView(std::make_unique<NiceMock<MockWindowBindingHandler>>(),
+                         /*is_sized_to_content=*/true, BoxConstraints(),
+                         /*allow_implicit_view=*/true,
+                         /*sizing_delegate=*/nullptr);
+
+  EXPECT_TRUE(view->OnFrameGenerated(300, 200));
+}
+
 }  // namespace testing
 }  // namespace flutter

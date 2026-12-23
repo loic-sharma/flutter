@@ -158,7 +158,13 @@ void KeyboardKeyChannelHandler::KeyboardHook(
                                                          size_t reply_size) {
     auto decoded = flutter::JsonMessageCodec::GetInstance().DecodeMessage(
         reply, reply_size);
-    bool handled = decoded ? (*decoded)[kHandledKey].GetBool() : false;
+    bool handled = false;
+    if (decoded && decoded->IsObject()) {
+      auto iter = decoded->FindMember(kHandledKey);
+      if (iter != decoded->MemberEnd() && iter->value.IsBool()) {
+        handled = iter->value.GetBool();
+      }
+    }
     callback(handled);
   });
 }

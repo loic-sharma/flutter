@@ -99,8 +99,12 @@ TaskRunnerWindow::TaskRunnerWindow() : timer_thread_([this]() { OnTimer(); }) {
             FORMAT_MESSAGE_IGNORE_INSERTS,
         NULL, error, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
         reinterpret_cast<LPWSTR>(&message), 0, NULL);
-    OutputDebugString(message);
-    LocalFree(message);
+    if (size > 0 && message != nullptr) {
+      OutputDebugString(message);
+    }
+    if (message != nullptr) {
+      LocalFree(message);
+    }
   }
 
   thread_id_ = GetCurrentThreadId();
@@ -113,7 +117,7 @@ TaskRunnerWindow::~TaskRunnerWindow() {
     DestroyWindow(window_handle_);
     window_handle_ = nullptr;
   }
-  UnregisterClass(window_class_name_.c_str(), nullptr);
+  UnregisterClass(window_class_name_.c_str(), GetModuleHandle(nullptr));
 }
 
 void TaskRunnerWindow::OnTimer() {
@@ -144,6 +148,7 @@ void TaskRunnerWindow::WakeUp() {
   // https://github.com/flutter/flutter/issues/173843
   if (wake_up_posted_.compare_exchange_strong(expected, true)) {
     if (!PostMessage(window_handle_, WM_NULL, 0, 0)) {
+      wake_up_posted_ = false;
       FML_LOG(ERROR) << "Failed to post message to main thread.";
     }
   }
@@ -164,7 +169,7 @@ void TaskRunnerWindow::RemoveDelegate(Delegate* delegate) {
 void TaskRunnerWindow::PollOnce(std::chrono::milliseconds timeout) {
   MSG msg;
   ::SetTimer(window_handle_, kPollTimeoutTimerId, timeout.count(), nullptr);
-  if (GetMessage(&msg, window_handle_, 0, 0)) {
+  if (GetMessage(&msg, window_handle_, 0, 0) > 0) {
     TranslateMessage(&msg);
     DispatchMessage(&msg);
   }

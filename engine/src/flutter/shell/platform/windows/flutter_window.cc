@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <limits>
 
 #include "flutter/fml/logging.h"
 #include "flutter/shell/platform/embedder/embedder.h"
@@ -16,7 +17,6 @@
 #include "flutter/shell/platform/windows/dpi_utils.h"
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
 #include "flutter/shell/platform/windows/flutter_windows_view.h"
-#include "flutter/shell/platform/windows/keyboard_utils.h"
 
 namespace flutter {
 
@@ -26,126 +26,6 @@ namespace {
 // constant for machines running at 100% scaling.
 constexpr int base_dpi = 96;
 
-static const int kMinTouchDeviceId = 0;
-static const int kMaxTouchDeviceId = 128;
-
-static const int kLinesPerScrollWindowsDefault = 3;
-
-static constexpr int32_t kDefaultPointerDeviceId = 0;
-
-static int GetCursorPositionForComposition(const TextInputManager& manager,
-                                           LPARAM lparam,
-                                           size_t text_length) {
-  if (!(lparam & GCS_CURSORPOS)) {
-    // Some IMEs update the composition string without reporting an explicit
-    // cursor position. In that case, keep the framework caret at the end of
-    // the latest composition text.
-    return static_cast<int>(text_length);
-  }
-
-  int position = static_cast<int>(manager.GetComposingCursorPosition());
-  if (position < 0 || static_cast<size_t>(position) > text_length) {
-    return static_cast<int>(text_length);
-  }
-  return static_cast<int>(position);
-}
-
-// This method is only valid during a window message related to mouse/touch
-// input.
-// See
-// https://docs.microsoft.com/en-us/windows/win32/tablet/system-events-and-mouse-messages?redirectedfrom=MSDN#distinguishing-pen-input-from-mouse-and-touch.
-static FlutterPointerDeviceKind GetFlutterPointerDeviceKind() {
-  constexpr LPARAM kTouchOrPenSignature = 0xFF515700;
-  constexpr LPARAM kTouchSignature = kTouchOrPenSignature | 0x80;
-  constexpr LPARAM kSignatureMask = 0xFFFFFF00;
-  LPARAM info = GetMessageExtraInfo();
-  if ((info & kSignatureMask) == kTouchOrPenSignature) {
-    if ((info & kTouchSignature) == kTouchSignature) {
-      return kFlutterPointerDeviceKindTouch;
-    }
-    return kFlutterPointerDeviceKindStylus;
-  }
-  return kFlutterPointerDeviceKindMouse;
-}
-
-// Translates button codes from Win32 API to FlutterPointerMouseButtons.
-static uint64_t ConvertWinButtonToFlutterButton(UINT button) {
-  switch (button) {
-    case WM_LBUTTONDOWN:
-    case WM_LBUTTONUP:
-      return kFlutterPointerButtonMousePrimary;
-    case WM_RBUTTONDOWN:
-    case WM_RBUTTONUP:
-      return kFlutterPointerButtonMouseSecondary;
-    case WM_MBUTTONDOWN:
-    case WM_MBUTTONUP:
-      return kFlutterPointerButtonMouseMiddle;
-    case XBUTTON1:
-      return kFlutterPointerButtonMouseBack;
-    case XBUTTON2:
-      return kFlutterPointerButtonMouseForward;
-  }
-  FML_LOG(WARNING) << "Mouse button not recognized: " << button;
-  return 0;
-}
-
-// Translates mouse button state from Win32 API to FlutterPointerMouseButtons.
-static uint64_t ConvertWinMouseStateToFlutterButtons(WPARAM wparam) {
-  uint64_t flutter_buttons = 0;
-  if (wparam & MK_LBUTTON) {
-    flutter_buttons |= kFlutterPointerButtonMousePrimary;
-  }
-  if (wparam & MK_RBUTTON) {
-    flutter_buttons |= kFlutterPointerButtonMouseSecondary;
-  }
-  if (wparam & MK_MBUTTON) {
-    flutter_buttons |= kFlutterPointerButtonMouseMiddle;
-  }
-  if (wparam & MK_XBUTTON1) {
-    flutter_buttons |= kFlutterPointerButtonMouseBack;
-  }
-  if (wparam & MK_XBUTTON2) {
-    flutter_buttons |= kFlutterPointerButtonMouseForward;
-  }
-  return flutter_buttons;
-}
-
-// Translate stylus pointer flags from Win32 API to FlutterPointerStylusButtons.
-static uint64_t ConvertWinStylusFlagsToFlutterButtons(UINT pen_flags,
-                                                      UINT pointer_flags) {
-  uint64_t flutter_buttons = 0;
-  if ((pointer_flags & POINTER_FLAG_INCONTACT) == 0) {
-    return flutter_buttons;
-  }
-  flutter_buttons |= kFlutterPointerButtonStylusContact;
-  if (pen_flags & PEN_FLAG_BARREL) {
-    flutter_buttons |= kFlutterPointerButtonStylusPrimary;
-  }
-  if (pen_flags & PEN_FLAG_ERASER) {
-    flutter_buttons |= kFlutterPointerButtonStylusSecondary;
-  }
-  return flutter_buttons;
-}
-
-// Translate pointer flags from Win32 API to Flutter pointer buttons.
-static uint64_t ConvertWinPointerFlagsToFlutterButtons(UINT flags) {
-  uint64_t flutter_buttons = 0;
-  if ((flags & POINTER_FLAG_INCONTACT) == 0) {
-    // If the pointer is not in contact, then no buttons should be considered
-    return flutter_buttons;
-  }
-  if (flags & POINTER_FLAG_FIRSTBUTTON) {
-    flutter_buttons |= kFlutterPointerButtonMousePrimary;
-  }
-  if (flags & POINTER_FLAG_SECONDBUTTON) {
-    flutter_buttons |= kFlutterPointerButtonMouseSecondary;
-  }
-  if (flags & POINTER_FLAG_THIRDBUTTON) {
-    flutter_buttons |= kFlutterPointerButtonMouseMiddle;
-  }
-  return flutter_buttons;
-}
-
 }  // namespace
 
 FlutterWindow::FlutterWindow(
@@ -154,8 +34,7 @@ FlutterWindow::FlutterWindow(
     std::shared_ptr<DisplayManagerWin32> const& display_manager,
     std::shared_ptr<WindowsProcTable> windows_proc_table,
     std::unique_ptr<TextInputManager> text_input_manager)
-    : touch_id_generator_(kMinTouchDeviceId, kMaxTouchDeviceId),
-      display_manager_(display_manager),
+    : display_manager_(display_manager),
       windows_proc_table_(std::move(windows_proc_table)),
       text_input_manager_(std::move(text_input_manager)),
       ax_fragment_root_(nullptr) {
@@ -164,17 +43,15 @@ FlutterWindow::FlutterWindow(
   // kWmDpiChangedBeforeParent message.
   current_dpi_ = GetDpiForHWND(nullptr);
 
-  // Get initial value for wheel scroll lines
-  // TODO: Listen to changes for this value
-  // https://github.com/flutter/flutter/issues/107248
-  UpdateScrollOffsetMultiplier();
-
   if (windows_proc_table_ == nullptr) {
     windows_proc_table_ = std::make_unique<WindowsProcTable>();
   }
   if (text_input_manager_ == nullptr) {
     text_input_manager_ = std::make_unique<TextInputManager>();
   }
+  ime_composition_handler_ = std::make_unique<ImeCompositionHandler>(this);
+  pointer_input_handler_ = std::make_unique<PointerInputHandler>(
+      &pointer_input_delegate_, windows_proc_table_);
   keyboard_manager_ = std::make_unique<KeyboardManager>(this);
 
   InitializeChild("FLUTTERVIEW", width, height);
@@ -182,7 +59,10 @@ FlutterWindow::FlutterWindow(
 
 // Base constructor for mocks
 FlutterWindow::FlutterWindow()
-    : touch_id_generator_(kMinTouchDeviceId, kMaxTouchDeviceId) {}
+    : ime_composition_handler_(std::make_unique<ImeCompositionHandler>(this)),
+      pointer_input_handler_(
+          std::make_unique<PointerInputHandler>(&pointer_input_delegate_,
+                                                nullptr)) {}
 
 FlutterWindow::~FlutterWindow() {
   Destroy();
@@ -247,6 +127,9 @@ void FlutterWindow::OnPointerMove(double x,
                                   uint32_t rotation,
                                   uint32_t pressure,
                                   int modifiers_state) {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnPointerMove(x, y, device_kind, device_id,
                                            buttons, rotation, pressure,
                                            modifiers_state);
@@ -259,6 +142,9 @@ void FlutterWindow::OnPointerDown(double x,
                                   uint64_t buttons,
                                   uint32_t rotation,
                                   uint32_t pressure) {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   if (buttons != 0) {
     binding_handler_delegate_->OnPointerDown(x, y, device_kind, device_id,
                                              buttons, rotation, pressure);
@@ -270,6 +156,9 @@ void FlutterWindow::OnPointerUp(double x,
                                 FlutterPointerDeviceKind device_kind,
                                 int32_t device_id,
                                 uint64_t buttons) {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnPointerUp(x, y, device_kind, device_id, buttons);
 }
 
@@ -277,10 +166,16 @@ void FlutterWindow::OnPointerLeave(double x,
                                    double y,
                                    FlutterPointerDeviceKind device_kind,
                                    int32_t device_id) {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnPointerLeave(x, y, device_kind, device_id);
 }
 
 void FlutterWindow::OnText(const std::u16string& text) {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnText(text);
 }
 
@@ -291,28 +186,49 @@ void FlutterWindow::OnKey(int key,
                           bool extended,
                           bool was_down,
                           KeyEventCallback callback) {
+  if (!binding_handler_delegate_) {
+    if (callback) {
+      callback(false);
+    }
+    return;
+  }
   binding_handler_delegate_->OnKey(key, scancode, action, character, extended,
                                    was_down, std::move(callback));
 }
 
 void FlutterWindow::OnComposeBegin() {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnComposeBegin();
 }
 
 void FlutterWindow::OnComposeCommit() {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnComposeCommit();
 }
 
 void FlutterWindow::OnComposeEnd() {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnComposeEnd();
 }
 
 void FlutterWindow::OnComposeChange(const std::u16string& text,
                                     int cursor_pos) {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnComposeChange(text, cursor_pos);
 }
 
 void FlutterWindow::OnUpdateSemanticsEnabled(bool enabled) {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnUpdateSemanticsEnabled(enabled);
 }
 
@@ -320,10 +236,13 @@ void FlutterWindow::OnScroll(double delta_x,
                              double delta_y,
                              FlutterPointerDeviceKind device_kind,
                              int32_t device_id) {
-  POINT point;
-  GetCursorPos(&point);
-
-  ScreenToClient(GetWindowHandle(), &point);
+  if (!binding_handler_delegate_) {
+    return;
+  }
+  POINT point = {};
+  if (::GetCursorPos(&point)) {
+    ::ScreenToClient(GetWindowHandle(), &point);
+  }
   binding_handler_delegate_->OnScroll(point.x, point.y, delta_x, delta_y,
                                       GetScrollOffsetMultiplier(), device_kind,
                                       device_id);
@@ -338,38 +257,53 @@ void FlutterWindow::OnCursorRectUpdated(const Rect& rect) {
 }
 
 void FlutterWindow::OnResetImeComposing() {
-  AbortImeComposing();
-  if (ime_end_composition_deferred_) {
-    EndImeComposition();
-  }
-  // The text input client is no longer composing, whether or not the IME goes
-  // on to end the composition.
-  ime_composing_ = false;
-  ime_composing_implicitly_ = false;
+  ime_composition_handler_->ResetComposing();
 }
 
 bool FlutterWindow::OnBitmapSurfaceCleared() {
-  HDC dc = ::GetDC(GetWindowHandle());
+  HWND hwnd = GetWindowHandle();
+  if (hwnd == nullptr) {
+    return false;
+  }
+  HDC dc = ::GetDC(hwnd);
+  if (dc == nullptr) {
+    return false;
+  }
   bool result = ::PatBlt(dc, 0, 0, current_width_, current_height_, BLACKNESS);
-  ::ReleaseDC(GetWindowHandle(), dc);
+  ::ReleaseDC(hwnd, dc);
   return result;
 }
 
 bool FlutterWindow::OnBitmapSurfaceUpdated(const void* allocation,
                                            size_t row_bytes,
                                            size_t height) {
-  HDC dc = ::GetDC(GetWindowHandle());
+  if (allocation == nullptr || height == 0 || row_bytes < 4 ||
+      row_bytes / 4 > static_cast<size_t>((std::numeric_limits<LONG>::max)()) ||
+      height > static_cast<size_t>((std::numeric_limits<LONG>::max)())) {
+    return false;
+  }
+  HWND hwnd = GetWindowHandle();
+  if (hwnd == nullptr) {
+    return false;
+  }
+  HDC dc = ::GetDC(hwnd);
+  if (dc == nullptr) {
+    return false;
+  }
+  const LONG width = static_cast<LONG>(row_bytes / 4);
+  const LONG signed_height = static_cast<LONG>(height);
   BITMAPINFO bmi = {};
   bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  bmi.bmiHeader.biWidth = row_bytes / 4;
-  bmi.bmiHeader.biHeight = -height;
+  bmi.bmiHeader.biWidth = width;
+  bmi.bmiHeader.biHeight = -signed_height;
   bmi.bmiHeader.biPlanes = 1;
   bmi.bmiHeader.biBitCount = 32;
   bmi.bmiHeader.biCompression = BI_RGB;
   bmi.bmiHeader.biSizeImage = 0;
-  int ret = ::SetDIBitsToDevice(dc, 0, 0, row_bytes / 4, height, 0, 0, 0,
-                                height, allocation, &bmi, DIB_RGB_COLORS);
-  ::ReleaseDC(GetWindowHandle(), dc);
+  int ret = ::SetDIBitsToDevice(
+      dc, 0, 0, static_cast<DWORD>(width), static_cast<DWORD>(signed_height), 0,
+      0, 0, static_cast<UINT>(signed_height), allocation, &bmi, DIB_RGB_COLORS);
+  ::ReleaseDC(hwnd, dc);
   return ret != 0;
 }
 
@@ -382,27 +316,39 @@ gfx::NativeViewAccessible FlutterWindow::GetNativeViewAccessible() {
 }
 
 PointerLocation FlutterWindow::GetPrimaryPointerLocation() {
-  POINT point;
-  GetCursorPos(&point);
-  ScreenToClient(GetWindowHandle(), &point);
-  return {(size_t)point.x, (size_t)point.y};
+  HWND hwnd = GetWindowHandle();
+  if (hwnd == nullptr) {
+    return {0, 0};
+  }
+  POINT point = {};
+  if (!::GetCursorPos(&point) || !::ScreenToClient(hwnd, &point)) {
+    return {0, 0};
+  }
+  return {point.x > 0 ? static_cast<size_t>(point.x) : 0,
+          point.y > 0 ? static_cast<size_t>(point.y) : 0};
 }
 
 FlutterEngineDisplayId FlutterWindow::GetDisplayId() {
   FlutterEngineDisplayId const display_id =
       reinterpret_cast<FlutterEngineDisplayId>(
           MonitorFromWindow(GetWindowHandle(), MONITOR_DEFAULTTONEAREST));
-  if (!display_manager_->FindById(display_id)) {
+  if (display_manager_ && !display_manager_->FindById(display_id)) {
     FML_LOG(ERROR) << "Current monitor not found in display list.";
   }
   return display_id;
 }
 
 void FlutterWindow::OnThemeChange() {
+  if (!binding_handler_delegate_) {
+    return;
+  }
   binding_handler_delegate_->OnHighContrastChanged();
 }
 
 ui::AXFragmentRootDelegateWin* FlutterWindow::GetAxFragmentRootDelegate() {
+  if (!binding_handler_delegate_) {
+    return nullptr;
+  }
   return binding_handler_delegate_->GetAxFragmentRootDelegate();
 }
 
@@ -448,41 +394,9 @@ void FlutterWindow::OnWindowStateEvent(WindowStateEvent event) {
   }
 }
 
-void FlutterWindow::TrackMouseLeaveEvent(HWND hwnd) {
-  if (!tracking_mouse_leave_) {
-    TRACKMOUSEEVENT tme;
-    tme.cbSize = sizeof(tme);
-    tme.hwndTrack = hwnd;
-    tme.dwFlags = TME_LEAVE;
-    TrackMouseEvent(&tme);
-    tracking_mouse_leave_ = true;
-  }
-}
-
-void FlutterWindow::HandleResize(UINT width, UINT height) {
-  current_width_ = width;
-  current_height_ = height;
-  if (direct_manipulation_owner_) {
-    direct_manipulation_owner_->ResizeViewport(width, height);
-  }
-  OnResize(width, height);
-}
-
 FlutterWindow* FlutterWindow::GetThisFromHandle(HWND const window) noexcept {
   return reinterpret_cast<FlutterWindow*>(
       GetWindowLongPtr(window, GWLP_USERDATA));
-}
-
-void FlutterWindow::UpdateScrollOffsetMultiplier() {
-  UINT lines_per_scroll = kLinesPerScrollWindowsDefault;
-
-  // Get lines per scroll wheel value from Windows
-  SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &lines_per_scroll, 0);
-
-  // This logic is based off Chromium's implementation
-  // https://source.chromium.org/chromium/chromium/src/+/main:ui/events/blink/web_input_event_builders_win.cc;l=319-331
-  scroll_offset_multiplier_ =
-      static_cast<float>(lines_per_scroll) * 100.0 / 3.0;
 }
 
 void FlutterWindow::InitializeChild(const char* title,
@@ -506,20 +420,29 @@ void FlutterWindow::InitializeChild(const char* title,
             FORMAT_MESSAGE_IGNORE_INSERTS,
         NULL, error, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
         reinterpret_cast<LPWSTR>(&message), 0, NULL);
-    OutputDebugString(message);
-    LocalFree(message);
+    if (size > 0 && message != nullptr) {
+      OutputDebugString(message);
+    }
+    if (message != nullptr) {
+      LocalFree(message);
+    }
+    return;
   }
   SetUserObjectInformationA(GetCurrentProcess(),
                             UOI_TIMERPROC_EXCEPTION_SUPPRESSION, FALSE, 1);
-  direct_manipulation_owner_ = std::make_unique<DirectManipulationOwner>(this);
-  if (direct_manipulation_owner_->Init(width, height) != 0) {
-    direct_manipulation_owner_->Destroy();
-    direct_manipulation_owner_.reset();
+  if (window_handle_ != nullptr) {
+    direct_manipulation_owner_ =
+        std::make_unique<DirectManipulationOwner>(this);
+    if (direct_manipulation_owner_->Init(width, height) != 0) {
+      direct_manipulation_owner_->Destroy();
+      direct_manipulation_owner_.reset();
+    }
   }
 }
 
 void FlutterWindow::SetDirectManipulationNeedsUpdate(bool needs_update) {
-  if (!window_handle_ || needs_update == direct_manipulation_timer_running_) {
+  if (!window_handle_ || !windows_proc_table_ ||
+      needs_update == direct_manipulation_timer_running_) {
     return;
   }
   if (needs_update) {
@@ -570,12 +493,31 @@ UINT FlutterWindow::Win32DispatchMessage(UINT Msg,
   return ::SendMessage(window_handle_, Msg, wParam, lParam);
 }
 
+void FlutterWindow::HandleResize(UINT width, UINT height) {
+  current_width_ = width;
+  current_height_ = height;
+  if (direct_manipulation_owner_) {
+    direct_manipulation_owner_->ResizeViewport(width, height);
+  }
+  OnResize(width, height);
+}
+
 std::wstring FlutterWindow::NarrowToWide(const char* source) {
-  size_t length = strlen(source);
-  size_t outlen = 0;
-  std::wstring wideTitle(length, L'#');
-  mbstowcs_s(&outlen, &wideTitle[0], length + 1, source, length);
-  return wideTitle;
+  if (source == nullptr || source[0] == '\0') {
+    return std::wstring();
+  }
+  int wide_length = ::MultiByteToWideChar(CP_UTF8, 0, source, -1, nullptr, 0);
+  if (wide_length <= 1) {
+    return std::wstring();
+  }
+  std::wstring wide_title(static_cast<size_t>(wide_length), L'\0');
+  int converted = ::MultiByteToWideChar(CP_UTF8, 0, source, -1,
+                                        wide_title.data(), wide_length);
+  if (converted <= 0) {
+    return std::wstring();
+  }
+  wide_title.resize(static_cast<size_t>(converted - 1));
+  return wide_title;
 }
 
 WNDCLASS FlutterWindow::RegisterWindowClass(std::wstring& title) {
@@ -607,9 +549,19 @@ LRESULT CALLBACK FlutterWindow::WndProc(HWND const window,
 
     auto that = static_cast<FlutterWindow*>(cs->lpCreateParams);
     that->window_handle_ = window;
-    that->text_input_manager_->SetWindowHandle(window);
+    if (that->text_input_manager_) {
+      that->text_input_manager_->SetWindowHandle(window);
+    }
   } else if (FlutterWindow* that = GetThisFromHandle(window)) {
-    return that->HandleMessage(message, wparam, lparam);
+    LRESULT result = that->HandleMessage(message, wparam, lparam);
+    if (message == WM_NCDESTROY) {
+      SetWindowLongPtr(window, GWLP_USERDATA, 0);
+      if (that->text_input_manager_) {
+        that->text_input_manager_->SetWindowHandle(nullptr);
+      }
+      that->window_handle_ = nullptr;
+    }
+    return result;
   }
 
   return DefWindowProc(window, message, wparam, lparam);
@@ -620,11 +572,7 @@ FlutterWindow::HandleMessage(UINT const message,
                              WPARAM const wparam,
                              LPARAM const lparam) noexcept {
   LPARAM result_lparam = lparam;
-  int x_pos = 0, y_pos = 0;
   UINT width = 0, height = 0;
-  UINT button_pressed = 0;
-  uint64_t flutter_button = 0;
-  FlutterPointerDeviceKind device_kind;
 
   switch (message) {
     case kWmDpiChangedBeforeParent:
@@ -648,114 +596,20 @@ FlutterWindow::HandleMessage(UINT const message,
     case WM_POINTERDOWN:
     case WM_POINTERUPDATE:
     case WM_POINTERUP:
-    case WM_POINTERLEAVE: {
-      POINT pt = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-      ScreenToClient(window_handle_, &pt);
-      auto const x = static_cast<double>(pt.x);
-      auto const y = static_cast<double>(pt.y);
-      auto const pointerId = GET_POINTERID_WPARAM(wparam);
-      POINTER_INFO pointerInfo;
-      if (windows_proc_table_->GetPointerInfo(pointerId, &pointerInfo)) {
-        UINT32 pressure = 0;
-        UINT32 rotation = 0;
-        bool is_inverted = false;
-        flutter_button =
-            ConvertWinPointerFlagsToFlutterButtons(pointerInfo.pointerFlags);
-        if (pointerInfo.pointerType == PT_PEN) {
-          POINTER_PEN_INFO penInfo;
-          if (windows_proc_table_->GetPointerPenInfo(pointerId, &penInfo)) {
-            pressure = penInfo.pressure;
-            rotation = penInfo.rotation;
-            is_inverted = (penInfo.penFlags & PEN_FLAG_INVERTED) != 0;
-            flutter_button = ConvertWinStylusFlagsToFlutterButtons(
-                penInfo.penFlags, pointerInfo.pointerFlags);
-          }
-        }
-        auto touch_id = touch_id_generator_.GetGeneratedId(pointerId);
-        FlutterPointerDeviceKind device_kind = kFlutterPointerDeviceKindMouse;
-        switch (pointerInfo.pointerType) {
-          case PT_TOUCH:
-            device_kind = kFlutterPointerDeviceKindTouch;
-            break;
-          case PT_PEN:
-            device_kind = is_inverted ? kFlutterPointerDeviceKindInvertedStylus
-                                      : kFlutterPointerDeviceKindStylus;
-            break;
-          case PT_MOUSE:
-            device_kind = kFlutterPointerDeviceKindMouse;
-            break;
-          case PT_TOUCHPAD:
-            device_kind = kFlutterPointerDeviceKindTrackpad;
-            break;
-          default:
-            FML_LOG(ERROR) << "Unrecognized device key "
-                           << pointerInfo.pointerType;
-            break;
-        }
-        if (message == WM_POINTERDOWN) {
-          OnPointerDown(x, y, device_kind, touch_id, flutter_button, rotation,
-                        pressure);
-        } else if (message == WM_POINTERUPDATE) {
-          OnPointerMove(x, y, device_kind, touch_id, flutter_button, rotation,
-                        pressure,
-                        /* modifiers_state=*/0);
-        } else if (message == WM_POINTERUP) {
-          OnPointerUp(x, y, device_kind, touch_id, flutter_button);
-          // keep tracking the pointer (especially important for stylus)
-          // This allows a stylus to "hover" over the window
-        } else if (message == WM_POINTERLEAVE) {
-          OnPointerLeave(x, y, device_kind, touch_id);
-          touch_id_generator_.ReleaseNumber(pointerId);
-        }
-      }
-      break;
-    }
+    case WM_POINTERLEAVE:
     case WM_MOUSEMOVE:
-      device_kind = GetFlutterPointerDeviceKind();
-      if (device_kind == kFlutterPointerDeviceKindMouse) {
-        TrackMouseLeaveEvent(window_handle_);
-
-        x_pos = GET_X_LPARAM(lparam);
-        y_pos = GET_Y_LPARAM(lparam);
-        mouse_x_ = static_cast<double>(x_pos);
-        mouse_y_ = static_cast<double>(y_pos);
-
-        int mods = 0;
-        if (wparam & MK_CONTROL) {
-          mods |= kControl;
-        }
-        if (wparam & MK_SHIFT) {
-          mods |= kShift;
-        }
-
-        // Mouse move with mouse buttons pressed but current HWND does not have
-        // capture. This can happen when switching windows mid drag - windows
-        // will stop honoring current capture and starts sending WM_MOUSEMOVE
-        // to the HWND below cursor, but without sending a WM_(LRMX)BUTTONDOWN
-        // first. This would confuse pointer tracking in Flutter so it is better
-        // to ignore these events. This also matches behavior of other
-        // applications where drag like this is ignored despite the mouse
-        // capture being lost. https://github.com/flutter/flutter/issues/189583
-        auto buttons = ConvertWinMouseStateToFlutterButtons(wparam);
-        if (buttons != 0 && GetCapture() != window_handle_) {
-          break;
-        }
-
-        OnPointerMove(mouse_x_, mouse_y_, device_kind, kDefaultPointerDeviceId,
-                      buttons, /*rotation=*/0, /*pressure=*/0, mods);
-      }
-      break;
     case WM_MOUSELEAVE:
-      device_kind = GetFlutterPointerDeviceKind();
-      if (device_kind == kFlutterPointerDeviceKindMouse) {
-        OnPointerLeave(mouse_x_, mouse_y_, device_kind,
-                       kDefaultPointerDeviceId);
-      }
-
-      // Once the tracked event is received, the TrackMouseEvent function
-      // resets. Set to false to make sure it's called once mouse movement is
-      // detected again.
-      tracking_mouse_leave_ = false;
+    case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN:
+    case WM_MBUTTONDOWN:
+    case WM_XBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP:
+    case WM_MBUTTONUP:
+    case WM_XBUTTONUP:
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL:
+      pointer_input_handler_->HandleMessage(message, wparam, lparam);
       break;
     case WM_SETCURSOR: {
       UINT hit_test_result = LOWORD(lparam);
@@ -774,74 +628,6 @@ FlutterWindow::HandleMessage(UINT const message,
       OnWindowStateEvent(WindowStateEvent::kUnfocus);
       ::DestroyCaret();
       break;
-    case WM_LBUTTONDOWN:
-    case WM_RBUTTONDOWN:
-    case WM_MBUTTONDOWN:
-    case WM_XBUTTONDOWN:
-      device_kind = GetFlutterPointerDeviceKind();
-      if (device_kind != kFlutterPointerDeviceKindMouse) {
-        break;
-      }
-
-      // Capture the pointer in case the user drags outside the client area.
-      // In this case, the "mouse leave" event is delayed until the user
-      // releases the button.
-      SetCapture(window_handle_);
-
-      button_pressed = message;
-      if (message == WM_XBUTTONDOWN) {
-        button_pressed = GET_XBUTTON_WPARAM(wparam);
-      }
-      x_pos = GET_X_LPARAM(lparam);
-      y_pos = GET_Y_LPARAM(lparam);
-      flutter_button = ConvertWinButtonToFlutterButton(button_pressed);
-
-      OnPointerDown(static_cast<double>(x_pos), static_cast<double>(y_pos),
-                    device_kind, kDefaultPointerDeviceId, flutter_button,
-                    /*rotation=*/0, /*pressure=*/0);
-      break;
-    case WM_LBUTTONUP:
-    case WM_RBUTTONUP:
-    case WM_MBUTTONUP:
-    case WM_XBUTTONUP:
-      device_kind = GetFlutterPointerDeviceKind();
-      if (device_kind != kFlutterPointerDeviceKindMouse) {
-        break;
-      }
-
-      button_pressed = message;
-      if (message == WM_XBUTTONUP) {
-        button_pressed = GET_XBUTTON_WPARAM(wparam);
-      }
-      x_pos = GET_X_LPARAM(lparam);
-      y_pos = GET_Y_LPARAM(lparam);
-      flutter_button = ConvertWinButtonToFlutterButton(button_pressed);
-
-      // WM_*BUTTONUP messages use wparam to report which buttons remain
-      // pressed after this event; release capture only after the last mouse
-      // button is released. WM_*BUTTONDOWN messages already identify the newly
-      // pressed button via the message itself.
-      // See:
-      // https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-lbuttonup
-      if ((wparam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 |
-                     MK_XBUTTON2)) == 0) {
-        ReleaseCapture();
-      }
-
-      OnPointerUp(static_cast<double>(x_pos), static_cast<double>(y_pos),
-                  device_kind, kDefaultPointerDeviceId, flutter_button);
-      break;
-    case WM_MOUSEWHEEL:
-      OnScroll(0.0,
-               -(static_cast<short>(HIWORD(wparam)) /
-                 static_cast<double>(WHEEL_DELTA)),
-               kFlutterPointerDeviceKindMouse, kDefaultPointerDeviceId);
-      break;
-    case WM_MOUSEHWHEEL:
-      OnScroll((static_cast<short>(HIWORD(wparam)) /
-                static_cast<double>(WHEEL_DELTA)),
-               0.0, kFlutterPointerDeviceKindMouse, kDefaultPointerDeviceId);
-      break;
     case WM_GETOBJECT: {
       LRESULT lresult = OnGetObject(message, wparam, lparam);
       if (lresult) {
@@ -858,7 +644,7 @@ FlutterWindow::HandleMessage(UINT const message,
       }
       break;
     case DM_POINTERHITTEST: {
-      if (direct_manipulation_owner_) {
+      if (direct_manipulation_owner_ && windows_proc_table_) {
         UINT contact_id = GET_POINTERID_WPARAM(wparam);
         POINTER_INPUT_TYPE pointer_type;
         if (windows_proc_table_->GetPointerType(contact_id, &pointer_type) &&
@@ -993,145 +779,25 @@ LRESULT FlutterWindow::OnGetObject(UINT const message,
 void FlutterWindow::OnImeSetContext(UINT const message,
                                     WPARAM const wparam,
                                     LPARAM const lparam) {
-  if (wparam != 0) {
-    text_input_manager_->CreateImeWindow();
-  }
+  ime_composition_handler_->OnImeSetContext(message, wparam, lparam);
 }
 
 void FlutterWindow::OnImeStartComposition(UINT const message,
                                           WPARAM const wparam,
                                           LPARAM const lparam) {
-  if (ime_end_composition_deferred_) {
-    // The result that the previous composition's end is waiting for has not
-    // arrived yet. End that composition before starting a new one.
-    EndImeComposition();
-  }
-  if (ime_composing_implicitly_) {
-    // A WM_IME_COMPOSITION message has already begun this composition.
-    ime_composing_implicitly_ = false;
-    return;
-  }
-  BeginImeComposition();
+  ime_composition_handler_->OnImeStartComposition(message, wparam, lparam);
 }
 
 void FlutterWindow::OnImeComposition(UINT const message,
                                      WPARAM const wparam,
                                      LPARAM const lparam) {
-  // Update the IME window position.
-  text_input_manager_->UpdateImeWindow();
-
-  if (ime_composing_ && lparam == 0) {
-    OnComposeChange(u"", 0);
-    OnComposeCommit();
-  }
-
-  // The strings below are readable only while the IME window is active, so a
-  // string that arrives after the composition has ended is ignored. The legacy
-  // Microsoft Korean IME may send the composing text that way when the window
-  // loses focus.
-
-  // Process GCS_RESULTSTR at fisrt, because Google Japanese Input and ATOK
-  // send both GCS_RESULTSTR and GCS_COMPSTR to commit composed text and send
-  // new composing text.
-  if (lparam & GCS_RESULTSTR) {
-    // Read the committed composing string.
-    std::optional<std::u16string> text = text_input_manager_->GetResultString();
-    if (text) {
-      if (!ime_composing_) {
-        // No WM_IME_STARTCOMPOSITION preceded this message.
-        BeginImeComposition();
-        ime_composing_implicitly_ = true;
-      }
-      // Commit but don't end composing.
-      int pos = GetCursorPositionForComposition(*text_input_manager_, lparam,
-                                                text->length());
-      OnComposeChange(*text, pos);
-      OnComposeCommit();
-    }
-  }
-  std::optional<std::u16string> composing_text;
-  if (lparam & GCS_COMPSTR) {
-    // Read the in-progress composing string.
-    composing_text = text_input_manager_->GetComposingString();
-    if (composing_text) {
-      if (!ime_composing_) {
-        BeginImeComposition();
-        ime_composing_implicitly_ = true;
-      }
-      int pos = GetCursorPositionForComposition(*text_input_manager_, lparam,
-                                                composing_text->length());
-      OnComposeChange(*composing_text, pos);
-    }
-  }
-
-  if (ime_end_composition_deferred_) {
-    // This is the result that WM_IME_ENDCOMPOSITION was waiting for.
-    EndImeComposition();
-  } else if (ime_composing_implicitly_) {
-    if (!(lparam & GCS_COMPSTR)) {
-      // A message without GCS_COMPSTR, such as one that only moves the cursor,
-      // says nothing about the composing text, so read it.
-      composing_text = text_input_manager_->GetComposingString();
-    }
-    if (!composing_text || composing_text->empty()) {
-      // WM_IME_ENDCOMPOSITION may never arrive for a composition that was begun
-      // implicitly, so end it once no composing text is left. The IME window
-      // stays active so that later strings can still be read.
-      ime_composing_ = false;
-      ime_composing_implicitly_ = false;
-      OnComposeEnd();
-    }
-  }
+  ime_composition_handler_->OnImeComposition(message, wparam, lparam);
 }
 
 void FlutterWindow::OnImeEndComposition(UINT const message,
                                         WPARAM const wparam,
                                         LPARAM const lparam) {
-  if (HasQueuedImeResult()) {
-    // The legacy Microsoft Korean IME sends WM_IME_ENDCOMPOSITION before the
-    // result string when a non-Hangul key such as space, a digit or
-    // punctuation ends the composition. In the 3-beolsik layouts the result
-    // also carries that key's character, which arrives in no other message.
-    // Ending the composition now would deactivate the IME window, leaving the
-    // result unreadable, so wait for the result.
-    // See https://github.com/flutter/flutter/issues/140537.
-    if (!ime_composing_) {
-      // The 3-beolsik layouts send the same messages, without
-      // WM_IME_STARTCOMPOSITION, when nothing is being composed.
-      BeginImeComposition();
-    }
-    ime_end_composition_deferred_ = true;
-    return;
-  }
-  EndImeComposition();
-}
-
-void FlutterWindow::BeginImeComposition() {
-  if (ime_composing_) {
-    // Beginning the composition again would leave the composing text applied
-    // so far behind as plain text.
-    return;
-  }
-  ime_composing_ = true;
-  text_input_manager_->CreateImeWindow();
-  OnComposeBegin();
-}
-
-void FlutterWindow::EndImeComposition() {
-  ime_end_composition_deferred_ = false;
-  ime_composing_ = false;
-  ime_composing_implicitly_ = false;
-  text_input_manager_->DestroyImeWindow();
-  OnComposeEnd();
-}
-
-bool FlutterWindow::HasQueuedImeResult() {
-  MSG next_message;
-  if (!Win32PeekMessage(&next_message, WM_IME_COMPOSITION, WM_IME_COMPOSITION,
-                        PM_NOREMOVE)) {
-    return false;
-  }
-  return (next_message.lParam & GCS_RESULTSTR) != 0;
+  ime_composition_handler_->OnImeEndComposition(message, wparam, lparam);
 }
 
 void FlutterWindow::OnImeRequest(UINT const message,
@@ -1143,11 +809,11 @@ void FlutterWindow::OnImeRequest(UINT const message,
 }
 
 void FlutterWindow::AbortImeComposing() {
-  text_input_manager_->AbortComposing();
+  ime_composition_handler_->AbortImeComposing();
 }
 
 void FlutterWindow::UpdateCursorRect(const Rect& rect) {
-  text_input_manager_->UpdateCaretRect(rect);
+  ime_composition_handler_->UpdateCursorRect(rect);
 }
 
 UINT FlutterWindow::GetCurrentDPI() {
@@ -1163,7 +829,11 @@ UINT FlutterWindow::GetCurrentHeight() {
 }
 
 float FlutterWindow::GetScrollOffsetMultiplier() {
-  return scroll_offset_multiplier_;
+  return pointer_input_handler_->scroll_offset_multiplier();
+}
+
+TextInputManager* FlutterWindow::GetTextInputManager() {
+  return text_input_manager_.get();
 }
 
 LRESULT FlutterWindow::Win32DefWindowProc(HWND hWnd,
@@ -1181,12 +851,17 @@ void FlutterWindow::Destroy() {
     direct_manipulation_owner_.reset();
   }
   if (window_handle_) {
-    text_input_manager_->SetWindowHandle(nullptr);
+    if (text_input_manager_) {
+      text_input_manager_->SetWindowHandle(nullptr);
+    }
     DestroyWindow(window_handle_);
     window_handle_ = nullptr;
   }
 
-  UnregisterClass(window_class_name_.c_str(), nullptr);
+  if (!window_class_name_.empty()) {
+    UnregisterClass(window_class_name_.c_str(), GetModuleHandle(nullptr));
+    window_class_name_.clear();
+  }
 }
 
 void FlutterWindow::CreateAxFragmentRoot() {

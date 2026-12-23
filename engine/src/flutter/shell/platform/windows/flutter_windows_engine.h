@@ -8,6 +8,7 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <shared_mutex>
 #include <string>
@@ -41,8 +42,10 @@
 #include "flutter/shell/platform/windows/settings_plugin.h"
 #include "flutter/shell/platform/windows/task_runner.h"
 #include "flutter/shell/platform/windows/text_input_plugin.h"
+#include "flutter/shell/platform/windows/vsync_scheduler.h"
 #include "flutter/shell/platform/windows/window_proc_delegate_manager.h"
 #include "flutter/shell/platform/windows/window_state.h"
+#include "flutter/shell/platform/windows/windows_cursor_provider.h"
 #include "flutter/shell/platform/windows/windows_lifecycle_manager.h"
 #include "flutter/shell/platform/windows/windows_proc_table.h"
 #include "third_party/rapidjson/include/rapidjson/document.h"
@@ -373,14 +376,6 @@ class FlutterWindowsEngine {
   // Allows swapping out embedder_api_ calls in tests.
   friend class EngineModifier;
 
-  // Maps a Flutter cursor name to an HCURSOR.
-  //
-  // Returns the arrow cursor for unknown constants.
-  //
-  // This map must be kept in sync with Flutter framework's
-  // services/mouse_cursor.dart.
-  HCURSOR GetCursorByName(const std::string& cursor_name) const;
-
   // Sends system locales to the engine.
   //
   // Should be called just after the engine is run, and after any relevant
@@ -496,15 +491,11 @@ class FlutterWindowsEngine {
            FlutterDesktopPluginRegistrarRef>
       plugin_registrar_destruction_callbacks_;
 
-  // The approximate time between vblank events.
-  std::chrono::nanoseconds FrameInterval();
+  // Schedules vsync timestamps aligned to a reference start time.
+  std::unique_ptr<VsyncScheduler> vsync_scheduler_;
 
-  // The start time used to align frames.
-  std::chrono::nanoseconds start_time_ = std::chrono::nanoseconds::zero();
-
-  // An override of the frame interval used by EngineModifier for testing.
-  std::optional<std::chrono::nanoseconds> frame_interval_override_ =
-      std::nullopt;
+  // Maps Flutter cursor names to Windows HCURSORs and updates the cursor.
+  std::unique_ptr<WindowsCursorProvider> cursor_provider_;
 
   bool semantics_enabled_ = false;
 
@@ -518,7 +509,9 @@ class FlutterWindowsEngine {
   // The root isolate creation callback.
   fml::closure root_isolate_create_callback_;
 
-  // The on frame drawn callback.
+  // The on frame drawn callback and mutex guarding cross-thread access between
+  // the platform thread (SetNextFrameCallback) and raster thread callback.
+  std::mutex next_frame_callback_mutex_;
   fml::closure next_frame_callback_;
 
   // Handler for top level window messages.

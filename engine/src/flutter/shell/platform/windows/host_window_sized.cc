@@ -58,7 +58,7 @@ void HostWindowSized::ApplyContentSize(int32_t physical_width,
       *engine_->windows_proc_table(),
       Size(physical_width / scale, physical_height / scale),
       box_constraints_.smallest(), box_constraints_.biggest(),
-      window_info.dwStyle, window_info.dwExStyle, nullptr);
+      window_info.dwStyle, window_info.dwExStyle, window_handle_);
 
   if (!window_size) {
     return;

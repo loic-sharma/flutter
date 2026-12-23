@@ -95,11 +95,15 @@ Rect HostWindowDialog::GetInitialRect(FlutterWindowsEngine* engine,
   Point window_origin = {CW_USEDEFAULT, CW_USEDEFAULT};
   if (!sized_to_content && owner_window && window_size.has_value()) {
     // Center dialog in the owner's frame.
-    RECT frame;
-    DwmGetWindowAttribute(*owner_window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame,
-                          sizeof(frame));
-    window_origin = {(frame.left + frame.right - window_size->width()) * 0.5,
-                     (frame.top + frame.bottom - window_size->height()) * 0.5};
+    RECT frame = {};
+    if (SUCCEEDED(DwmGetWindowAttribute(*owner_window,
+                                        DWMWA_EXTENDED_FRAME_BOUNDS, &frame,
+                                        sizeof(frame))) ||
+        GetWindowRect(*owner_window, &frame)) {
+      window_origin = {
+          (frame.left + frame.right - window_size->width()) * 0.5,
+          (frame.top + frame.bottom - window_size->height()) * 0.5};
+    }
   }
 
   return {window_origin,

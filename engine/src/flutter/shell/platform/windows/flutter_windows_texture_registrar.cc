@@ -25,7 +25,7 @@ FlutterWindowsTextureRegistrar::FlutterWindowsTextureRegistrar(
 
 int64_t FlutterWindowsTextureRegistrar::RegisterTexture(
     const FlutterDesktopTextureInfo* texture_info) {
-  if (!gl_) {
+  if (!gl_ || !texture_info) {
     return kInvalidTexture;
   }
 

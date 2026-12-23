@@ -46,7 +46,6 @@ const char* EGLErrorToString(EGLint error) {
     case EGL_CONTEXT_LOST:
       return "Context Lost";
   }
-  FML_UNREACHABLE();
   return "Unknown";
 }
 

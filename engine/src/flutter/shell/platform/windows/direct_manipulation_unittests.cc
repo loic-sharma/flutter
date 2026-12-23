@@ -182,6 +182,7 @@ TEST(DirectManipulationTest, TestGesture) {
         return S_OK;
       })
       .RetiresOnSaturation();
+  EXPECT_CALL(content, Release()).Times(1);
   EXPECT_CALL(delegate, OnPointerPanZoomStart(device_id));
   handler->OnViewportStatusChanged((IDirectManipulationViewport*)&viewport,
                                    DIRECTMANIPULATION_RUNNING,
@@ -243,6 +244,7 @@ TEST(DirectManipulationTest, TestRounding) {
         return S_OK;
       })
       .RetiresOnSaturation();
+  EXPECT_CALL(content, Release()).Times(1);
   EXPECT_CALL(delegate, OnPointerPanZoomStart(device_id));
   handler->OnViewportStatusChanged((IDirectManipulationViewport*)&viewport,
                                    DIRECTMANIPULATION_RUNNING,
@@ -434,6 +436,7 @@ TEST(DirectManipulationTest, TestGestureWithInitialData) {
         return S_OK;
       })
       .RetiresOnSaturation();
+  EXPECT_CALL(content, Release()).Times(1);
   EXPECT_CALL(delegate, OnPointerPanZoomStart(device_id));
   handler->OnViewportStatusChanged((IDirectManipulationViewport*)&viewport,
                                    DIRECTMANIPULATION_RUNNING,
@@ -466,6 +469,41 @@ TEST(DirectManipulationTest, TestGestureWithInitialData) {
   handler->OnViewportStatusChanged((IDirectManipulationViewport*)&viewport,
                                    DIRECTMANIPULATION_READY,
                                    DIRECTMANIPULATION_INERTIA);
+}
+
+TEST(DirectManipulationTest, ReleasesPrimaryContentOnTransformFailure) {
+  MockIDirectManipulationContent content;
+  MockWindowBindingHandlerDelegate delegate;
+  MockIDirectManipulationViewport viewport;
+  auto owner = std::make_unique<DirectManipulationOwner>(nullptr);
+  owner->SetBindingHandlerDelegate(&delegate);
+  auto handler =
+      fml::MakeRefCounted<DirectManipulationEventHandler>(owner.get());
+  int32_t device_id =
+      static_cast<int32_t>(reinterpret_cast<int64_t>(handler.get()));
+
+  EXPECT_CALL(viewport, GetPrimaryContent(_, _))
+      .WillOnce([&content](REFIID in, void** out) {
+        *out = &content;
+        return S_OK;
+      });
+  EXPECT_CALL(content, GetContentTransform(_, 6))
+      .WillOnce(::testing::Return(E_FAIL));
+  EXPECT_CALL(content, Release()).Times(1);
+  EXPECT_CALL(delegate, OnPointerPanZoomStart(device_id)).Times(1);
+
+  EXPECT_EQ(handler->OnViewportStatusChanged(
+                (IDirectManipulationViewport*)&viewport,
+                DIRECTMANIPULATION_RUNNING, DIRECTMANIPULATION_READY),
+            S_OK);
+}
+
+TEST(DirectManipulationTest, OwnerMethodsAreSafeWhenUninitialized) {
+  DirectManipulationOwner owner(nullptr);
+  owner.ResizeViewport(100, 100);
+  owner.SetContact(1);
+  owner.Update();
+  owner.Destroy();
 }
 
 }  // namespace testing

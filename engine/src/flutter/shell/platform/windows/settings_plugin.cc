@@ -83,10 +83,17 @@ void SettingsPlugin::SendSettings() {
 }
 
 void SettingsPlugin::StartWatching() {
-  RegOpenKeyEx(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
-               RRF_RT_REG_DWORD, KEY_NOTIFY, &preferred_brightness_reg_hkey_);
-  RegOpenKeyEx(HKEY_CURRENT_USER, kGetTextScaleFactorRegKey, RRF_RT_REG_DWORD,
-               KEY_NOTIFY, &text_scale_factor_reg_hkey_);
+  StopWatching();
+
+  if (RegOpenKeyEx(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey, 0,
+                   KEY_NOTIFY,
+                   &preferred_brightness_reg_hkey_) != ERROR_SUCCESS) {
+    preferred_brightness_reg_hkey_ = nullptr;
+  }
+  if (RegOpenKeyEx(HKEY_CURRENT_USER, kGetTextScaleFactorRegKey, 0, KEY_NOTIFY,
+                   &text_scale_factor_reg_hkey_) != ERROR_SUCCESS) {
+    text_scale_factor_reg_hkey_ = nullptr;
+  }
 
   // Start watching when the keys exist.
   if (preferred_brightness_reg_hkey_ != nullptr) {
@@ -103,9 +110,11 @@ void SettingsPlugin::StopWatching() {
 
   if (preferred_brightness_reg_hkey_ != nullptr) {
     RegCloseKey(preferred_brightness_reg_hkey_);
+    preferred_brightness_reg_hkey_ = nullptr;
   }
   if (text_scale_factor_reg_hkey_ != nullptr) {
     RegCloseKey(text_scale_factor_reg_hkey_);
+    text_scale_factor_reg_hkey_ = nullptr;
   }
 }
 
@@ -140,9 +149,21 @@ SettingsPlugin::PlatformBrightness SettingsPlugin::GetPreferredBrightness() {
 }
 
 void SettingsPlugin::WatchPreferredBrightnessChanged() {
+  if (preferred_brightness_reg_hkey_ == nullptr) {
+    return;
+  }
+  std::weak_ptr<int> weak_alive = alive_;
+  TaskRunner* task_runner = task_runner_;
   preferred_brightness_changed_watcher_ =
-      std::make_unique<EventWatcher>([this]() {
-        task_runner_->PostTask([this]() {
+      std::make_unique<EventWatcher>([this, weak_alive, task_runner]() {
+        if (weak_alive.expired() || task_runner == nullptr) {
+          return;
+        }
+        task_runner->PostTask([this, weak_alive]() {
+          if (weak_alive.expired() ||
+              preferred_brightness_reg_hkey_ == nullptr) {
+            return;
+          }
           SendSettings();
           WatchPreferredBrightnessChanged();
         });
@@ -154,12 +175,24 @@ void SettingsPlugin::WatchPreferredBrightnessChanged() {
 }
 
 void SettingsPlugin::WatchTextScaleFactorChanged() {
-  text_scale_factor_changed_watcher_ = std::make_unique<EventWatcher>([this]() {
-    task_runner_->PostTask([this]() {
-      SendSettings();
-      WatchTextScaleFactorChanged();
-    });
-  });
+  if (text_scale_factor_reg_hkey_ == nullptr) {
+    return;
+  }
+  std::weak_ptr<int> weak_alive = alive_;
+  TaskRunner* task_runner = task_runner_;
+  text_scale_factor_changed_watcher_ =
+      std::make_unique<EventWatcher>([this, weak_alive, task_runner]() {
+        if (weak_alive.expired() || task_runner == nullptr) {
+          return;
+        }
+        task_runner->PostTask([this, weak_alive]() {
+          if (weak_alive.expired() || text_scale_factor_reg_hkey_ == nullptr) {
+            return;
+          }
+          SendSettings();
+          WatchTextScaleFactorChanged();
+        });
+      });
 
   RegNotifyChangeKeyValue(
       text_scale_factor_reg_hkey_, FALSE, REG_NOTIFY_CHANGE_LAST_SET,

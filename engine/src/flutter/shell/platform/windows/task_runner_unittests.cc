@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 
 #include "flutter/fml/macros.h"
 #include "flutter/shell/platform/windows/task_runner_window.h"
@@ -119,6 +120,14 @@ TEST(TaskRunnerTest, TimerThreadDoesNotCancelEarlierScheduledTasks) {
 class TestTaskRunnerWindow : public TaskRunnerWindow {
  public:
   TestTaskRunnerWindow() : TaskRunnerWindow() {}
+
+  void SimulateFailedWakeUp() {
+    HWND saved = window_handle_;
+    window_handle_ = reinterpret_cast<HWND>(static_cast<uintptr_t>(0xdeadbeef));
+    WakeUp();
+    EXPECT_FALSE(wake_up_posted_.load());
+    window_handle_ = saved;
+  }
 };
 
 TEST(TaskRunnerTest, EmptyTaskRunnerReturnsNanoSecondsMax) {
@@ -154,6 +163,54 @@ TEST(TaskRunnerTest, TaskRunnerWindowCoalescesWakeUpMessages) {
     DispatchMessage(&msg);
   }
 
+  EXPECT_EQ(delegate.process_tasks_call_count_, 1);
+}
+
+TEST(TaskRunnerTest, PastTargetTimeDoesNotUnderflow) {
+  std::vector<uint64_t> executed;
+  auto runner = MockTaskRunner(MockGetCurrentTime,
+                               [&executed](const FlutterTask* expired_task) {
+                                 executed.push_back(expired_task->task);
+                               });
+
+  const uint64_t current_time = MockGetCurrentTime();
+  // Post tasks whose target_time is strictly less than or equal to
+  // current_time, plus one future task to verify queue ordering and next
+  // wake-up duration.
+  runner.PostFlutterTask(FlutterTask{nullptr, 42}, current_time - 5000);
+  runner.PostFlutterTask(FlutterTask{nullptr, 43}, current_time);
+  runner.PostFlutterTask(FlutterTask{nullptr, 44}, current_time + 2000);
+
+  auto next_duration = runner.ProcessTasks();
+  EXPECT_EQ(executed, (std::vector<uint64_t>{42, 43}));
+  EXPECT_EQ(next_duration, std::chrono::nanoseconds(2000));
+}
+
+TEST(TaskRunnerTest, WakeUpRecoversAfterPostMessageFailure) {
+  class Delegate : public TaskRunnerWindow::Delegate {
+   public:
+    std::chrono::nanoseconds ProcessTasks() override {
+      process_tasks_call_count_++;
+      return std::chrono::nanoseconds::max();
+    }
+
+    int process_tasks_call_count_ = 0;
+  };
+
+  Delegate delegate;
+  TestTaskRunnerWindow window;
+  window.AddDelegate(&delegate);
+
+  window.SimulateFailedWakeUp();
+  EXPECT_EQ(delegate.process_tasks_call_count_, 0);
+
+  // Subsequent WakeUp must still post and deliver tasks.
+  window.WakeUp();
+  ::MSG msg;
+  while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    TranslateMessage(&msg);
+    DispatchMessage(&msg);
+  }
   EXPECT_EQ(delegate.process_tasks_call_count_, 1);
 }
 

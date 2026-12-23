@@ -72,6 +72,8 @@ class SettingsPlugin {
 
   TaskRunner* task_runner_;
 
+  std::shared_ptr<int> alive_ = std::make_shared<int>(0);
+
   FML_DISALLOW_COPY_AND_ASSIGN(SettingsPlugin);
 };
 

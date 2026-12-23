@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include <cstdint>
+
 #include "flutter/shell/platform/windows/dpi_utils.h"
 #include "gtest/gtest.h"
 
@@ -20,6 +22,18 @@ TEST(DpiUtilsTest, NullHwndUsesPrimaryMonitor) {
   HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTOPRIMARY);
   ASSERT_EQ(GetDpiForHWND(nullptr), GetDpiForMonitor(monitor));
 };
+
+TEST(DpiUtilsTest, InvalidHwndFallsBackToNonZeroDpi) {
+  HWND invalid_hwnd =
+      reinterpret_cast<HWND>(static_cast<uintptr_t>(0xdeadbeef));
+  EXPECT_GT(GetDpiForHWND(invalid_hwnd), 0u);
+}
+
+TEST(DpiUtilsTest, InvalidMonitorFallsBackToDefaultDpi) {
+  HMONITOR invalid_monitor =
+      reinterpret_cast<HMONITOR>(static_cast<uintptr_t>(0xdeadbeef));
+  EXPECT_EQ(GetDpiForMonitor(invalid_monitor), kDefaultDpi);
+}
 
 }  // namespace testing
 }  // namespace flutter

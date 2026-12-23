@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 #include "flutter/shell/platform/windows/cursor_handler.h"
 
+#include <climits>
 #include <memory>
 #include <vector>
 
@@ -287,6 +288,168 @@ TEST_F(CursorHandlerTest, DeleteNonexistentCustomCursor) {
                         &result_handler);
 
   EXPECT_TRUE(success);
+}
+
+TEST_F(CursorHandlerTest, RejectsMalformedVariantArguments) {
+  UseEngineWithView();
+
+  TestBinaryMessenger messenger;
+  CursorHandler cursor_handler(&messenger, engine());
+
+  auto expect_arg_error = [&](const std::string& method,
+                              std::unique_ptr<EncodableValue> args) {
+    bool errored = false;
+    MethodResultFunctions<> result_handler(
+        nullptr,
+        [&errored](const std::string& error_code, const std::string& message,
+                   const EncodableValue* details) {
+          errored = true;
+          EXPECT_EQ(error_code, "Argument error");
+        },
+        nullptr);
+    SimulateCursorMessage(&messenger, method, std::move(args), &result_handler);
+    EXPECT_TRUE(errored) << "Expected error for method " << method;
+  };
+
+  // Null and non-map arguments.
+  expect_arg_error(kActivateSystemCursorMethod, nullptr);
+  expect_arg_error(kActivateSystemCursorMethod,
+                   std::make_unique<EncodableValue>("click"));
+  expect_arg_error(kCreateCustomCursorMethod,
+                   std::make_unique<EncodableValue>(42));
+  expect_arg_error(kSetCustomCursorMethod, nullptr);
+  expect_arg_error(kDeleteCustomCursorMethod,
+                   std::make_unique<EncodableValue>(EncodableList{}));
+
+  // Wrong value types inside map.
+  expect_arg_error(kActivateSystemCursorMethod,
+                   std::make_unique<EncodableValue>(EncodableMap{
+                       {EncodableValue("kind"), EncodableValue(123)},
+                   }));
+  expect_arg_error(kCreateCustomCursorMethod,
+                   std::make_unique<EncodableValue>(EncodableMap{
+                       {EncodableValue("name"), EncodableValue("hello")},
+                       {EncodableValue("buffer"), EncodableValue("not_bytes")},
+                       {EncodableValue("width"), EncodableValue(4)},
+                       {EncodableValue("height"), EncodableValue(4)},
+                       {EncodableValue("hotX"), EncodableValue(0.0)},
+                       {EncodableValue("hotY"), EncodableValue(0.0)},
+                   }));
+  expect_arg_error(kCreateCustomCursorMethod,
+                   std::make_unique<EncodableValue>(EncodableMap{
+                       {EncodableValue("name"), EncodableValue("hello")},
+                       {EncodableValue("buffer"),
+                        EncodableValue(std::vector<uint8_t>(64, 0))},
+                       {EncodableValue("width"), EncodableValue("4")},
+                       {EncodableValue("height"), EncodableValue(4)},
+                       {EncodableValue("hotX"), EncodableValue(0.0)},
+                       {EncodableValue("hotY"), EncodableValue(0.0)},
+                   }));
+  expect_arg_error(kSetCustomCursorMethod,
+                   std::make_unique<EncodableValue>(EncodableMap{
+                       {EncodableValue("name"), EncodableValue(99)},
+                   }));
+  expect_arg_error(kDeleteCustomCursorMethod,
+                   std::make_unique<EncodableValue>(EncodableMap{
+                       {EncodableValue("name"), EncodableValue(false)},
+                   }));
+}
+
+TEST_F(CursorHandlerTest, GetCursorFromBufferRejectsInvalidDimensionsAndSize) {
+  std::vector<uint8_t> small_buffer(4, 0);
+  EXPECT_EQ(GetCursorFromBuffer(small_buffer, 0.0, 0.0, 0, 4), nullptr);
+  EXPECT_EQ(GetCursorFromBuffer(small_buffer, 0.0, 0.0, 4, -1), nullptr);
+  EXPECT_EQ(GetCursorFromBuffer(small_buffer, 0.0, 0.0, INT_MAX, 2), nullptr);
+  EXPECT_EQ(GetCursorFromBuffer(small_buffer, 0.0, 0.0, 4, 4), nullptr);
+
+  UseEngineWithView();
+  TestBinaryMessenger messenger;
+  CursorHandler cursor_handler(&messenger, engine());
+
+  bool errored = false;
+  MethodResultFunctions<> result_handler(
+      nullptr,
+      [&errored](const std::string& error_code, const std::string& message,
+                 const EncodableValue* details) {
+        errored = true;
+        EXPECT_EQ(error_code, "Argument error");
+      },
+      nullptr);
+  SimulateCursorMessage(&messenger, kCreateCustomCursorMethod,
+                        std::make_unique<EncodableValue>(EncodableMap{
+                            {EncodableValue("name"), EncodableValue("short")},
+                            {EncodableValue("buffer"),
+                             EncodableValue(std::vector<uint8_t>(12, 0))},
+                            {EncodableValue("width"), EncodableValue(4)},
+                            {EncodableValue("height"), EncodableValue(4)},
+                            {EncodableValue("hotX"), EncodableValue(0.0)},
+                            {EncodableValue("hotY"), EncodableValue(0.0)},
+                        }),
+                        &result_handler);
+  EXPECT_TRUE(errored);
+}
+
+TEST_F(CursorHandlerTest, OverwriteCustomCursorDestroysPreviousAndCleansUp) {
+  UseEngineWithView();
+
+  TestBinaryMessenger messenger;
+  HCURSOR first_cursor = nullptr;
+  HCURSOR second_cursor = nullptr;
+  {
+    CursorHandler cursor_handler(&messenger, engine());
+    std::vector<uint8_t> buffer1(4 * 4 * 4, 0);
+    std::vector<uint8_t> buffer2(4 * 4 * 4, 0xFF);
+    MethodResultFunctions<> noop_handler(nullptr, nullptr, nullptr);
+
+    auto create_cursor = [&](const std::vector<uint8_t>& buf) {
+      SimulateCursorMessage(&messenger, kCreateCustomCursorMethod,
+                            std::make_unique<EncodableValue>(EncodableMap{
+                                {EncodableValue("name"), EncodableValue("dup")},
+                                {EncodableValue("buffer"), EncodableValue(buf)},
+                                {EncodableValue("width"), EncodableValue(4)},
+                                {EncodableValue("height"), EncodableValue(4)},
+                                {EncodableValue("hotX"), EncodableValue(0.0)},
+                                {EncodableValue("hotY"), EncodableValue(0.0)},
+                            }),
+                            &noop_handler);
+    };
+
+    create_cursor(buffer1);
+    EXPECT_CALL(*proc_table(), SetCursor(NotNull()))
+        .WillOnce([&first_cursor](HCURSOR cursor) {
+          first_cursor = cursor;
+          return nullptr;
+        });
+    SimulateCursorMessage(&messenger, kSetCustomCursorMethod,
+                          std::make_unique<EncodableValue>(EncodableMap{
+                              {EncodableValue("name"), EncodableValue("dup")},
+                          }),
+                          &noop_handler);
+    ASSERT_NE(first_cursor, nullptr);
+
+    // Overwriting with the same name must destroy the old HCURSOR and replace
+    // the map entry with the new HCURSOR.
+    create_cursor(buffer2);
+    EXPECT_CALL(*proc_table(), SetCursor(NotNull()))
+        .WillOnce([&second_cursor](HCURSOR cursor) {
+          second_cursor = cursor;
+          return nullptr;
+        });
+    SimulateCursorMessage(&messenger, kSetCustomCursorMethod,
+                          std::make_unique<EncodableValue>(EncodableMap{
+                              {EncodableValue("name"), EncodableValue("dup")},
+                          }),
+                          &noop_handler);
+    ASSERT_NE(second_cursor, nullptr);
+    EXPECT_NE(first_cursor, second_cursor);
+
+    ICONINFO info{};
+    EXPECT_FALSE(::GetIconInfo(first_cursor, &info));
+  }
+
+  // Destructor must destroy remaining cached cursors.
+  ICONINFO info{};
+  EXPECT_FALSE(::GetIconInfo(second_cursor, &info));
 }
 
 }  // namespace testing

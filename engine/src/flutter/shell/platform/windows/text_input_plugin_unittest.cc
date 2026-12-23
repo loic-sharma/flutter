@@ -1030,5 +1030,100 @@ TEST_F(TextInputPluginTest, OnViewRemovedIgnoresImplicitView) {
   EXPECT_EQ(modifier.GetViewId(), kImplicitViewId);
 }
 
+TEST_F(TextInputPluginTest, RejectsMalformedArguments) {
+  UseEngineWithView();
+
+  TestBinaryMessenger messenger(
+      [](const std::string&, const uint8_t*, size_t, BinaryReply) {});
+  TextInputPlugin handler(&messenger, engine());
+  TextInputPluginModifier modifier(&handler);
+  auto& codec = JsonMethodCodec::GetInstance();
+
+  auto send_raw = [&](const std::string& json_payload) -> std::string {
+    std::string reply;
+    BinaryReply reply_handler = [&reply](const uint8_t* reply_bytes,
+                                         size_t reply_size) {
+      reply =
+          std::string(reinterpret_cast<const char*>(reply_bytes), reply_size);
+    };
+    EXPECT_TRUE(messenger.SimulateEngineMessage(
+        kChannelName, reinterpret_cast<const uint8_t*>(json_payload.data()),
+        json_payload.size(), reply_handler));
+    return reply;
+  };
+
+  // setClient: non-array, short array, non-int client ID, non-object config.
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setClient\",\"args\":{}}"),
+            "[\"Bad Arguments\",\"Could not set client, missing "
+            "arguments.\",null]");
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setClient\",\"args\":[1]}"),
+            "[\"Bad Arguments\",\"Could not set client, missing "
+            "arguments.\",null]");
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setClient\",\"args\":[\"1\","
+                     "{\"viewId\":456}]}"),
+            "[\"Bad Arguments\",\"Could not set client, ID is not an "
+            "integer.\",null]");
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setClient\",\"args\":[1,\"bad\""
+                     "]}"),
+            "[\"Bad Arguments\",\"Could not set client, missing "
+            "arguments.\",null]");
+
+  // Set a valid client so subsequent methods reach their payload checks.
+  auto valid_set_client = codec.EncodeMethodCall(
+      {kSetClientMethod,
+       EncodedClientConfig("TextInputType.text", "TextInputAction.done")});
+  EXPECT_TRUE(messenger.SimulateEngineMessage(
+      kChannelName, valid_set_client->data(), valid_set_client->size(),
+      [](const uint8_t*, size_t) {}));
+  ASSERT_EQ(modifier.GetViewId(), 456);
+
+  // setEditingState: non-object, non-string text, non-int selection/composing.
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setEditingState\",\"args\":[]}"),
+            "[\"Bad Arguments\",\"Method invoked with invalid args\",null]");
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setEditingState\","
+                     "\"args\":{\"text\":123,\"selectionBase\":0,"
+                     "\"selectionExtent\":0,\"composingBase\":-1,"
+                     "\"composingExtent\":-1}}"),
+            "[\"Bad Arguments\",\"Set editing state has been invoked, but "
+            "without text.\",null]");
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setEditingState\","
+                     "\"args\":{\"text\":\"hi\",\"selectionBase\":\"0\","
+                     "\"selectionExtent\":0,\"composingBase\":-1,"
+                     "\"composingExtent\":-1}}"),
+            "[\"Internal Consistency Error\",\"Selection base/extent values "
+            "invalid.\",null]");
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setEditingState\","
+                     "\"args\":{\"text\":\"hi\",\"selectionBase\":0,"
+                     "\"selectionExtent\":0,\"composingBase\":-1,"
+                     "\"composingExtent\":\"-1\"}}"),
+            "[\"Internal Consistency Error\",\"Composing base/extent values "
+            "invalid.\",null]");
+
+  // setMarkedTextRect: non-object, non-numeric rect members.
+  EXPECT_EQ(
+      send_raw("{\"method\":\"TextInput.setMarkedTextRect\",\"args\":[]}"),
+      "[\"Bad Arguments\",\"Method invoked with invalid args\",null]");
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setMarkedTextRect\","
+                     "\"args\":{\"x\":\"0\",\"y\":0,\"width\":10,"
+                     "\"height\":10}}"),
+            "[\"Internal Consistency Error\",\"Composing rect values "
+            "invalid.\",null]");
+
+  // setEditableSizeAndTransform: non-object, wrong-size transform, non-numeric
+  // transform element.
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setEditableSizeAndTransform\","
+                     "\"args\":[]}"),
+            "[\"Bad Arguments\",\"Method invoked with invalid args\",null]");
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setEditableSizeAndTransform\","
+                     "\"args\":{\"transform\":[1,2,3]}}"),
+            "[\"Internal Consistency Error\",\"EditableText transform "
+            "invalid.\",null]");
+  EXPECT_EQ(send_raw("{\"method\":\"TextInput.setEditableSizeAndTransform\","
+                     "\"args\":{\"transform\":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,"
+                     "\"bad\"]}}"),
+            "[\"Internal Consistency Error\",\"EditableText transform contains "
+            "non-numeric value.\",null]");
+}
+
 }  // namespace testing
 }  // namespace flutter

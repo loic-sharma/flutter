@@ -4,7 +4,10 @@
 
 #include "flutter/shell/platform/windows/settings_plugin.h"
 
+#include <string>
+
 #include "flutter/fml/macros.h"
+#include "flutter/shell/platform/common/json_message_codec.h"
 #include "flutter/shell/platform/windows/task_runner.h"
 #include "flutter/shell/platform/windows/testing/test_binary_messenger.h"
 #include "gmock/gmock.h"
@@ -94,6 +97,55 @@ TEST(SettingsPluginTest, HighContrastModeHonored) {
   EXPECT_FALSE(settings_plugin.is_high_contrast());
 
   EXPECT_EQ(times, 2);
+}
+
+TEST(SettingsPluginTest, RepeatedStartAndStopWatchingIsSafe) {
+  TestBinaryMessenger messenger([](const std::string& channel,
+                                   const uint8_t* message, size_t message_size,
+                                   BinaryReply reply) {});
+  SettingsPlugin settings_plugin(&messenger, nullptr);
+
+  settings_plugin.StartWatching();
+  settings_plugin.StartWatching();
+  settings_plugin.StopWatching();
+  settings_plugin.StopWatching();
+}
+
+TEST(SettingsPluginTest, HighContrastBrightnessCalculation) {
+  std::string brightness_value;
+  TestBinaryMessenger messenger(
+      [&brightness_value](const std::string& channel, const uint8_t* message,
+                          size_t message_size, BinaryReply reply) {
+        ASSERT_EQ(channel, "flutter/settings");
+        auto doc = JsonMessageCodec::GetInstance().DecodeMessage(message,
+                                                                 message_size);
+        ASSERT_NE(doc, nullptr);
+        ASSERT_TRUE(doc->IsObject());
+        auto itr = doc->FindMember("platformBrightness");
+        ASSERT_NE(itr, doc->MemberEnd());
+        ASSERT_TRUE(itr->value.IsString());
+        brightness_value = itr->value.GetString();
+      });
+
+  class TestSettingsPlugin : public SettingsPlugin {
+   public:
+    using SettingsPlugin::SettingsPlugin;
+
+   protected:
+    bool GetAlwaysUse24HourFormat() override { return false; }
+    float GetTextScaleFactor() override { return 1.0f; }
+  };
+
+  TestSettingsPlugin settings_plugin(&messenger, nullptr);
+  settings_plugin.UpdateHighContrastMode(true);
+
+  DWORD window_color = ::GetSysColor(COLOR_WINDOW);
+  int r = GetRValue(window_color);
+  int g = GetGValue(window_color);
+  int b = GetBValue(window_color);
+  int luminance = (r + r + r + b + (g << 2)) >> 3;
+  std::string expected = luminance >= 127 ? "light" : "dark";
+  EXPECT_EQ(brightness_value, expected);
 }
 
 }  // namespace testing

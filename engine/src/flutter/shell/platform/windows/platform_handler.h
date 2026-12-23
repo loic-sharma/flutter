@@ -15,12 +15,12 @@
 #include "flutter/fml/macros.h"
 #include "flutter/shell/platform/common/client_wrapper/include/flutter/binary_messenger.h"
 #include "flutter/shell/platform/common/client_wrapper/include/flutter/method_channel.h"
+#include "flutter/shell/platform/windows/scoped_clipboard.h"
 #include "rapidjson/document.h"
 
 namespace flutter {
 
 class FlutterWindowsEngine;
-class ScopedClipboardInterface;
 
 // Indicates whether an exit request may be canceled by the framework.
 // These values must be kept in sync with kExitTypeNames in platform_handler.cc
@@ -135,33 +135,6 @@ class PlatformHandler {
       scoped_clipboard_provider_;
 
   FML_DISALLOW_COPY_AND_ASSIGN(PlatformHandler);
-};
-
-// A public interface for ScopedClipboard, so that it can be injected into
-// PlatformHandler.
-class ScopedClipboardInterface {
- public:
-  virtual ~ScopedClipboardInterface() {};
-
-  // Attempts to open the clipboard for the given window, returning the error
-  // code in the case of failure and 0 otherwise.
-  virtual int Open(HWND window) = 0;
-
-  // Returns true if there is string data available to get.
-  virtual bool HasString() = 0;
-
-  // Returns string data from the clipboard.
-  //
-  // If getting a string fails, returns the error code.
-  //
-  // Open(...) must have succeeded to call this method.
-  virtual std::variant<std::wstring, int> GetString() = 0;
-
-  // Sets the string content of the clipboard, returning the error code on
-  // failure and 0 otherwise.
-  //
-  // Open(...) must have succeeded to call this method.
-  virtual int SetString(const std::wstring string) = 0;
 };
 
 }  // namespace flutter
