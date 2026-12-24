@@ -9,6 +9,7 @@ import 'dart:ui'
         Display,
         FlutterView,
         Locale,
+        PlatformCapabilities,
         PlatformDispatcher,
         Size,
         ViewFocusChangeCallback,
@@ -120,13 +121,26 @@ void main() {
     );
   });
 
+  testWidgets('TestPlatformDispatcher can fake capabilities', (WidgetTester tester) async {
+    final PlatformCapabilities initial = WidgetsBinding.instance.platformDispatcher.capabilities;
+    final PlatformCapabilities updated = initial.copyWith(
+      supportsShare: !initial.supportsShare,
+      supportsLookUp: !initial.supportsLookUp,
+    );
+    tester.platformDispatcher.capabilities = updated;
+    expect(WidgetsBinding.instance.platformDispatcher.capabilities, updated);
+
+    tester.platformDispatcher.resetCapabilities();
+    expect(WidgetsBinding.instance.platformDispatcher.capabilities, initial);
+  });
+
   testWidgets('TestPlatformDispatcher can fake supportsShowingSystemContextMenu', (
     WidgetTester tester,
   ) async {
     verifyPropertyFaked<bool>(
       tester: tester,
-      realValue: PlatformDispatcher.instance.supportsShowingSystemContextMenu,
-      fakeValue: !PlatformDispatcher.instance.supportsShowingSystemContextMenu,
+      realValue: PlatformDispatcher.instance.capabilities.supportsShowingSystemContextMenu,
+      fakeValue: !PlatformDispatcher.instance.capabilities.supportsShowingSystemContextMenu,
       propertyRetriever: () =>
           WidgetsBinding.instance.platformDispatcher.supportsShowingSystemContextMenu,
       propertyFaker: (TestWidgetsFlutterBinding binding, bool fakeValue) {

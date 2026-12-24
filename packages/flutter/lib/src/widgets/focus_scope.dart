@@ -719,7 +719,7 @@ class _FocusState extends State<Focus> {
         // node will gain focus and take focus from this widget.
         // TODO(gspencergoog): Allow this to be set on iOS once the issue is
         // addressed: https://github.com/flutter/flutter/issues/150030
-        onFocus: defaultTargetPlatform != TargetPlatform.iOS && _couldRequestFocus
+        onFocus: defaultRuntimePlatform != RuntimePlatform.iOS && _couldRequestFocus
             ? focusNode.requestFocus
             : null,
         focusable: _couldRequestFocus,

@@ -42,6 +42,7 @@ import 'shared_app_data.dart';
 import 'shortcuts.dart';
 import 'tap_region.dart';
 import 'text.dart';
+import 'text_editing_configuration.dart';
 import 'title.dart';
 import 'transitions.dart';
 import 'value_listenable_builder.dart';
@@ -367,6 +368,7 @@ class WidgetsApp extends StatefulWidget {
     this.tapBehaviorButtonBuilder,
     this.shortcuts,
     this.actions,
+    this.textEditingBehavior,
     this.restorationScopeId,
     @Deprecated(
       'Remove this parameter as it is now ignored. '
@@ -459,6 +461,7 @@ class WidgetsApp extends StatefulWidget {
     this.tapBehaviorButtonBuilder,
     this.shortcuts,
     this.actions,
+    this.textEditingBehavior,
     this.restorationScopeId,
     @Deprecated(
       'Remove this parameter as it is now ignored. '
@@ -1207,6 +1210,13 @@ class WidgetsApp extends StatefulWidget {
   /// {@endtemplate}
   final Map<Type, Action<Intent>>? actions;
 
+  /// Optional [TextEditingBehavior] for text editing, selection, and default
+  /// text editing shortcuts in this application.
+  ///
+  /// When non-null, a [TextEditingConfiguration] is inserted above
+  /// [DefaultTextEditingShortcuts] in the widget tree.
+  final TextEditingBehavior? textEditingBehavior;
+
   /// {@template flutter.widgets.widgetsApp.restorationScopeId}
   /// The identifier to use for state restoration of this app.
   ///
@@ -1413,16 +1423,7 @@ class WidgetsApp extends StatefulWidget {
       return _defaultWebShortcuts;
     }
 
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        return _defaultShortcuts;
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-        return _defaultAppleOsShortcuts;
-    }
+    return defaultRuntimePlatform.isDarwin ? _defaultAppleOsShortcuts : _defaultShortcuts;
   }
 
   /// The default value of [WidgetsApp.actions].
@@ -1878,6 +1879,45 @@ class _WidgetsAppState extends State<WidgetsApp> with WidgetsBindingObserver {
       );
     }
 
+    Widget textShortcutsChild = DefaultTextEditingShortcuts(
+      child: Actions(
+        actions:
+            widget.actions ??
+            <Type, Action<Intent>>{
+              ...WidgetsApp.defaultActions,
+              ScrollIntent: Action<ScrollIntent>.overridable(
+                context: context,
+                defaultAction: ScrollAction(),
+              ),
+            },
+        child: FocusTraversalGroup(
+          policy: ReadingOrderTraversalPolicy(),
+          child: TapRegionSurface(
+            child: ShortcutRegistrar(
+              child: ListenableBuilder(
+                listenable: _localizationsResolver,
+                builder: (BuildContext context, _) {
+                  return Localizations(
+                    isApplicationLevel: true,
+                    isDefaultLocale: _usesDefaultLocale,
+                    locale: _localizationsResolver.locale,
+                    delegates: _localizationsResolver.localizationsDelegates.toList(),
+                    child: title ?? result,
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (widget.textEditingBehavior != null) {
+      textShortcutsChild = TextEditingConfiguration(
+        behavior: widget.textEditingBehavior!,
+        child: textShortcutsChild,
+      );
+    }
+
     return RootRestorationScope(
       restorationId: widget.restorationScopeId,
       child: SharedAppData(
@@ -1888,38 +1928,7 @@ class _WidgetsAppState extends State<WidgetsApp> with WidgetsBindingObserver {
             shortcuts: widget.shortcuts ?? WidgetsApp.defaultShortcuts,
             // DefaultTextEditingShortcuts is nested inside Shortcuts so that it can
             // fall through to the defaultShortcuts.
-            child: DefaultTextEditingShortcuts(
-              child: Actions(
-                actions:
-                    widget.actions ??
-                    <Type, Action<Intent>>{
-                      ...WidgetsApp.defaultActions,
-                      ScrollIntent: Action<ScrollIntent>.overridable(
-                        context: context,
-                        defaultAction: ScrollAction(),
-                      ),
-                    },
-                child: FocusTraversalGroup(
-                  policy: ReadingOrderTraversalPolicy(),
-                  child: TapRegionSurface(
-                    child: ShortcutRegistrar(
-                      child: ListenableBuilder(
-                        listenable: _localizationsResolver,
-                        builder: (BuildContext context, _) {
-                          return Localizations(
-                            isApplicationLevel: true,
-                            isDefaultLocale: _usesDefaultLocale,
-                            locale: _localizationsResolver.locale,
-                            delegates: _localizationsResolver.localizationsDelegates.toList(),
-                            child: title ?? result,
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            child: textShortcutsChild,
           ),
         ),
       ),

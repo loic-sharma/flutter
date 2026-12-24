@@ -1232,21 +1232,27 @@ class PlatformDispatcher {
     _onTextScaleFactorChangedZone = Zone.current;
   }
 
+  /// The host platform and embedder capabilities reported by the engine.
+  ///
+  /// The [onPlatformConfigurationChanged] callback is invoked whenever this
+  /// value changes.
+  PlatformCapabilities get capabilities => _configuration.capabilities;
+
   /// Whether the spell check service is supported on the current platform.
   ///
   /// This option is used by [EditableTextState] to define its
   /// [SpellCheckConfiguration] when a default spell check service
   /// is requested.
-  bool get nativeSpellCheckServiceDefined => _nativeSpellCheckServiceDefined;
-  bool _nativeSpellCheckServiceDefined = false;
+  @Deprecated('Use PlatformDispatcher.capabilities.nativeSpellCheckServiceDefined instead.')
+  bool get nativeSpellCheckServiceDefined => capabilities.nativeSpellCheckServiceDefined;
 
   /// Whether showing system context menu is supported on the current platform.
   ///
   /// This option is used by [AdaptiveTextSelectionToolbar] to decide whether
   /// to show system context menu, or to fallback to the default Flutter context
   /// menu.
-  bool get supportsShowingSystemContextMenu => _supportsShowingSystemContextMenu;
-  bool _supportsShowingSystemContextMenu = false;
+  @Deprecated('Use PlatformDispatcher.capabilities.supportsShowingSystemContextMenu instead.')
+  bool get supportsShowingSystemContextMenu => capabilities.supportsShowingSystemContextMenu;
 
   /// Whether briefly displaying the characters as you type in obscured text
   /// fields is enabled in system settings.
@@ -1326,25 +1332,26 @@ class PlatformDispatcher {
 
     final double textScaleFactor = (data['textScaleFactor']! as num).toDouble();
     final alwaysUse24HourFormat = data['alwaysUse24HourFormat']! as bool;
-    final nativeSpellCheckServiceDefined = data['nativeSpellCheckServiceDefined'] as bool?;
-    if (nativeSpellCheckServiceDefined != null) {
-      _nativeSpellCheckServiceDefined = nativeSpellCheckServiceDefined;
-    } else {
-      _nativeSpellCheckServiceDefined = false;
-    }
+    final bool nativeSpellCheckServiceDefined =
+        data['nativeSpellCheckServiceDefined'] as bool? ?? false;
+    final bool supportsShowingSystemContextMenu =
+        data['supportsShowingSystemContextMenu'] as bool? ?? false;
 
-    final supportsShowingSystemContextMenu = data['supportsShowingSystemContextMenu'] as bool?;
-    if (supportsShowingSystemContextMenu != null) {
-      _supportsShowingSystemContextMenu = supportsShowingSystemContextMenu;
-    } else {
-      _supportsShowingSystemContextMenu = false;
-    }
-
-    // This field is optional.
+    // These fields are optional.
     final brieflyShowPassword = data['brieflyShowPassword'] as bool?;
     if (brieflyShowPassword != null) {
       _brieflyShowPassword = brieflyShowPassword;
     }
+    final _PlatformConfiguration previousConfiguration = _configuration;
+    final PlatformCapabilities capabilities = previousConfiguration.capabilities.copyWith(
+      nativeSpellCheckServiceDefined: nativeSpellCheckServiceDefined,
+      supportsShowingSystemContextMenu: supportsShowingSystemContextMenu,
+      supportsStylusHandwriting: data['supportsStylusHandwriting'] as bool?,
+      supportsShare: data['supportsShare'] as bool?,
+      supportsLookUp: data['supportsLookUp'] as bool?,
+      supportsSearchWeb: data['supportsSearchWeb'] as bool?,
+    );
+    final capabilitiesChanged = previousConfiguration.capabilities != capabilities;
     final Brightness platformBrightness = switch (data['platformBrightness']) {
       'dark' => Brightness.dark,
       'light' => Brightness.light,
@@ -1352,7 +1359,6 @@ class PlatformDispatcher {
     };
     final systemFontFamily = data['systemFontFamily'] as String?;
     final configurationId = data['configurationId'] as int?;
-    final _PlatformConfiguration previousConfiguration = _configuration;
     final platformBrightnessChanged =
         previousConfiguration.platformBrightness != platformBrightness;
     final textScaleFactorChanged = previousConfiguration.textScaleFactor != textScaleFactor;
@@ -1363,6 +1369,7 @@ class PlatformDispatcher {
         !textScaleFactorChanged &&
         !alwaysUse24HourFormatChanged &&
         !systemFontFamilyChanged &&
+        !capabilitiesChanged &&
         configurationId == null) {
       return;
     }
@@ -1372,6 +1379,7 @@ class PlatformDispatcher {
       platformBrightness: platformBrightness,
       systemFontFamily: systemFontFamily,
       configurationId: configurationId,
+      capabilities: capabilities,
     );
     _invoke(onPlatformConfigurationChanged, _onPlatformConfigurationChangedZone);
     if (textScaleFactorChanged) {
@@ -1917,12 +1925,113 @@ final class SystemColorPalette {
   SystemColor get visitedText => throw _systemColorUnsupportedError();
 }
 
+/// Immutable set of host platform and embedder capabilities reported by
+/// [PlatformDispatcher.capabilities].
+///
+/// Unlike user settings (such as [PlatformDispatcher.platformBrightness] or
+/// [PlatformDispatcher.brieflyShowPassword]), these properties describe what
+/// host OS or embedder features are supported on the current platform.
+class PlatformCapabilities {
+  /// Creates a [PlatformCapabilities] description with optional capability
+  /// flags.
+  const PlatformCapabilities({
+    this.nativeSpellCheckServiceDefined = false,
+    this.supportsShowingSystemContextMenu = false,
+    this.supportsStylusHandwriting = false,
+    this.supportsShare = false,
+    this.supportsLookUp = false,
+    this.supportsSearchWeb = false,
+  });
+
+  /// Whether a native spell check service is defined on the current platform.
+  final bool nativeSpellCheckServiceDefined;
+
+  /// Whether showing a system context menu is supported on the current
+  /// platform.
+  final bool supportsShowingSystemContextMenu;
+
+  /// Whether stylus handwriting input (such as Apple Pencil Scribble or Android
+  /// Scribe) is supported on the current platform.
+  final bool supportsStylusHandwriting;
+
+  /// Whether sharing selected text via the system share sheet is supported on
+  /// the current platform.
+  final bool supportsShare;
+
+  /// Whether looking up selected text via the system dictionary / lookup UI is
+  /// supported on the current platform.
+  final bool supportsLookUp;
+
+  /// Whether searching selected text on the web via the system action is
+  /// supported on the current platform.
+  final bool supportsSearchWeb;
+
+  /// Creates a copy of this [PlatformCapabilities] with the given fields
+  /// replaced by non-null values.
+  PlatformCapabilities copyWith({
+    bool? nativeSpellCheckServiceDefined,
+    bool? supportsShowingSystemContextMenu,
+    bool? supportsStylusHandwriting,
+    bool? supportsShare,
+    bool? supportsLookUp,
+    bool? supportsSearchWeb,
+  }) {
+    return PlatformCapabilities(
+      nativeSpellCheckServiceDefined:
+          nativeSpellCheckServiceDefined ?? this.nativeSpellCheckServiceDefined,
+      supportsShowingSystemContextMenu:
+          supportsShowingSystemContextMenu ?? this.supportsShowingSystemContextMenu,
+      supportsStylusHandwriting: supportsStylusHandwriting ?? this.supportsStylusHandwriting,
+      supportsShare: supportsShare ?? this.supportsShare,
+      supportsLookUp: supportsLookUp ?? this.supportsLookUp,
+      supportsSearchWeb: supportsSearchWeb ?? this.supportsSearchWeb,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is PlatformCapabilities &&
+        other.nativeSpellCheckServiceDefined == nativeSpellCheckServiceDefined &&
+        other.supportsShowingSystemContextMenu == supportsShowingSystemContextMenu &&
+        other.supportsStylusHandwriting == supportsStylusHandwriting &&
+        other.supportsShare == supportsShare &&
+        other.supportsLookUp == supportsLookUp &&
+        other.supportsSearchWeb == supportsSearchWeb;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    nativeSpellCheckServiceDefined,
+    supportsShowingSystemContextMenu,
+    supportsStylusHandwriting,
+    supportsShare,
+    supportsLookUp,
+    supportsSearchWeb,
+  );
+
+  @override
+  String toString() {
+    return 'PlatformCapabilities('
+        'nativeSpellCheckServiceDefined: $nativeSpellCheckServiceDefined, '
+        'supportsShowingSystemContextMenu: $supportsShowingSystemContextMenu, '
+        'supportsStylusHandwriting: $supportsStylusHandwriting, '
+        'supportsShare: $supportsShare, '
+        'supportsLookUp: $supportsLookUp, '
+        'supportsSearchWeb: $supportsSearchWeb'
+        ')';
+  }
+}
+
 /// Configuration of the platform.
 ///
 /// Immutable class (but can't use @immutable in dart:ui)
 class _PlatformConfiguration {
   const _PlatformConfiguration({
     this.accessibilityFeatures = const AccessibilityFeatures._(0),
+    this.capabilities = const PlatformCapabilities(),
     this.alwaysUse24HourFormat = false,
     this.semanticsEnabled = false,
     this.platformBrightness = Brightness.light,
@@ -1939,6 +2048,7 @@ class _PlatformConfiguration {
 
   _PlatformConfiguration copyWith({
     AccessibilityFeatures? accessibilityFeatures,
+    PlatformCapabilities? capabilities,
     bool? alwaysUse24HourFormat,
     bool? semanticsEnabled,
     Brightness? platformBrightness,
@@ -1950,6 +2060,7 @@ class _PlatformConfiguration {
   }) {
     return _PlatformConfiguration(
       accessibilityFeatures: accessibilityFeatures ?? this.accessibilityFeatures,
+      capabilities: capabilities ?? this.capabilities,
       alwaysUse24HourFormat: alwaysUse24HourFormat ?? this.alwaysUse24HourFormat,
       semanticsEnabled: semanticsEnabled ?? this.semanticsEnabled,
       platformBrightness: platformBrightness ?? this.platformBrightness,
@@ -1967,6 +2078,9 @@ class _PlatformConfiguration {
 
   /// Additional accessibility features that may be enabled by the platform.
   final AccessibilityFeatures accessibilityFeatures;
+
+  /// Host platform and embedder capabilities reported by the engine.
+  final PlatformCapabilities capabilities;
 
   /// The setting indicating whether time should always be shown in the 24-hour
   /// format.

@@ -22,6 +22,7 @@ import 'package:vector_math/vector_math_64.dart';
 
 import 'actions.dart';
 import 'basic.dart';
+import 'binding.dart';
 import 'context_menu_button_item.dart';
 import 'debug.dart';
 import 'focus_manager.dart';
@@ -34,6 +35,7 @@ import 'overlay.dart';
 import 'platform_selectable_region_context_menu.dart';
 import 'selection_container.dart';
 import 'tap_region.dart';
+import 'text_editing_configuration.dart';
 import 'text_editing_intents.dart';
 import 'text_selection.dart';
 import 'text_selection_toolbar_anchors.dart';
@@ -305,39 +307,32 @@ class SelectableRegion extends StatefulWidget {
     required VoidCallback onCopy,
     required VoidCallback onSelectAll,
     required VoidCallback? onShare,
+    bool? showShareBeforeSelectAll,
   }) {
     final canCopy = selectionGeometry.status == SelectionStatus.uncollapsed;
     final bool canSelectAll = selectionGeometry.hasContent;
-    // The share button is not supported on the web.
+    // The share button is not supported on the web or on iOS (see #141775).
     final bool platformCanShare =
         !kIsWeb &&
-        switch (defaultTargetPlatform) {
-          TargetPlatform.android => selectionGeometry.status == SelectionStatus.uncollapsed,
-          TargetPlatform.macOS ||
-          TargetPlatform.fuchsia ||
-          TargetPlatform.linux ||
-          TargetPlatform.windows => false,
-          // TODO(bleroux): the share button should be shown on iOS but the share
-          // functionality requires some changes on the engine side because, on iPad,
-          // it needs an anchor for the popup.
-          // See: https://github.com/flutter/flutter/issues/141775.
-          TargetPlatform.iOS => false,
-        };
+        defaultRuntimePlatform != RuntimePlatform.iOS &&
+        WidgetsBinding.instance.platformDispatcher.capabilities.supportsShare &&
+        selectionGeometry.status == SelectionStatus.uncollapsed;
     final bool canShare = onShare != null && platformCanShare;
 
     // On Android, the share button is before the select all button.
-    final showShareBeforeSelectAll = defaultTargetPlatform == TargetPlatform.android;
+    final bool effectiveShowShareBeforeSelectAll =
+        showShareBeforeSelectAll ?? (defaultRuntimePlatform == RuntimePlatform.android);
 
     // Determine which buttons will appear so that the order and total number is
     // known. A button's position in the menu can slightly affect its
     // appearance.
     return <ContextMenuButtonItem>[
       if (canCopy) ContextMenuButtonItem(onPressed: onCopy, kind: ContextMenuButtonKind.copy),
-      if (canShare && showShareBeforeSelectAll)
+      if (canShare && effectiveShowShareBeforeSelectAll)
         ContextMenuButtonItem(onPressed: onShare, kind: ContextMenuButtonKind.share),
       if (canSelectAll)
         ContextMenuButtonItem(onPressed: onSelectAll, kind: ContextMenuButtonKind.selectAll),
-      if (canShare && !showShareBeforeSelectAll)
+      if (canShare && !effectiveShowShareBeforeSelectAll)
         ContextMenuButtonItem(onPressed: onShare, kind: ContextMenuButtonKind.share),
     ];
   }
@@ -425,8 +420,11 @@ class SelectableRegionState extends State<SelectableRegion>
   bool get _webContextMenuEnabled =>
       kIsWeb &&
       BrowserContextMenu.enabled &&
-      defaultTargetPlatform != TargetPlatform.android &&
-      defaultTargetPlatform != TargetPlatform.iOS;
+      defaultRuntimePlatform != RuntimePlatform.android &&
+      defaultRuntimePlatform != RuntimePlatform.iOS;
+
+  TextEditingBehavior get _textEditingBehavior =>
+      TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
 
   /// The [SelectionOverlay] that is currently visible on the screen.
   ///
@@ -482,15 +480,10 @@ class SelectableRegionState extends State<SelectableRegion>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.iOS:
-        break;
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
-        return;
+    final TextOrientationChangeBehavior orientationBehavior = TextEditingConfiguration.of(context)
+        .getOrientationChangeBehavior(context);
+    if (orientationBehavior == TextOrientationChangeBehavior.none) {
+      return;
     }
 
     // Hide the text selection toolbar on mobile when orientation changes.
@@ -501,7 +494,7 @@ class SelectableRegionState extends State<SelectableRegion>
     }
     if (orientation != _lastOrientation) {
       _lastOrientation = orientation;
-      hideToolbar(defaultTargetPlatform == TargetPlatform.android);
+      hideToolbar(orientationBehavior == TextOrientationChangeBehavior.hideToolbar);
     }
   }
 
@@ -613,46 +606,27 @@ class SelectableRegionState extends State<SelectableRegion>
   // This method should be used in all instances when details.consecutiveTapCount
   // would be used.
   int _getEffectiveConsecutiveTapCount(int rawCount) {
+    final TextEditingBehavior behavior = _textEditingBehavior;
+    final TextSelectionTapBehavior tapBehavior = behavior.getTapSelectionBehavior(context);
     var maxConsecutiveTap = 3;
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-        if (_lastPointerDeviceKind != null && _lastPointerDeviceKind != PointerDeviceKind.mouse) {
-          // When the pointer device kind is not precise like a mouse, native
-          // Android resets the tap count at 2. For example, this is so the
-          // selection can collapse on the third tap.
-          maxConsecutiveTap = 2;
-        }
-        // From observation, these platforms reset their tap count to 0 when
-        // the number of consecutive taps exceeds the max consecutive tap supported.
-        // For example on native Android, when going past a triple click,
-        // on the fourth click the selection is moved to the precise click
-        // position, on the fifth click the word at the position is selected, and
-        // on the sixth click the paragraph at the position is selected.
+    if ((tapBehavior == TextSelectionTapBehavior.android ||
+            tapBehavior == TextSelectionTapBehavior.fuchsia) &&
+        _lastPointerDeviceKind != null &&
+        _lastPointerDeviceKind != PointerDeviceKind.mouse) {
+      // When the pointer device kind is not precise like a mouse, native
+      // Android resets the tap count at 2. For example, this is so the
+      // selection can collapse on the third tap.
+      maxConsecutiveTap = 2;
+    }
+    switch (behavior.getConsecutiveTapCycle(context)) {
+      case TextConsecutiveTapCycle.reset:
         return rawCount <= maxConsecutiveTap
             ? rawCount
             : (rawCount % maxConsecutiveTap == 0
                   ? maxConsecutiveTap
                   : rawCount % maxConsecutiveTap);
-      case TargetPlatform.linux:
-        // From observation, these platforms reset their tap count to 0 when
-        // the number of consecutive taps exceeds the max consecutive tap supported.
-        // For example on Debian Linux with GTK, when going past a triple click,
-        // on the fourth click the selection is moved to the precise click
-        // position, on the fifth click the word at the position is selected, and
-        // on the sixth click the paragraph at the position is selected.
-        return rawCount <= maxConsecutiveTap
-            ? rawCount
-            : (rawCount % maxConsecutiveTap == 0
-                  ? maxConsecutiveTap
-                  : rawCount % maxConsecutiveTap);
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
-        // From observation, these platforms hold their tap count at the max
-        // consecutive tap supported. For example on macOS, when going past a triple
-        // click, the selection should be retained at the paragraph that was first
-        // selected on triple click.
+      case TextConsecutiveTapCycle.clamp:
+      case TextConsecutiveTapCycle.alternate:
         return min(rawCount, maxConsecutiveTap);
     }
   }
@@ -716,7 +690,9 @@ class SelectableRegionState extends State<SelectableRegion>
               // iOS the [TapAndHorizontalDragGestureRecognizer]
               // will wait for all other gestures to lose before
               // declaring victory.
-              ..eagerVictoryOnDrag = defaultTargetPlatform != TargetPlatform.iOS
+              ..eagerVictoryOnDrag =
+                  _textEditingBehavior.getTapSelectionBehavior(context) !=
+                  TextSelectionTapBehavior.darwinTouch
               ..onTapDown = _startNewMouseSelectionGesture
               ..onTapUp = _handleMouseTapUp
               ..onDragStart = _handleMouseDragStart
@@ -744,19 +720,21 @@ class SelectableRegionState extends State<SelectableRegion>
   Offset? _doubleTapOffset;
   void _startNewMouseSelectionGesture(TapDragDownDetails details) {
     _lastPointerDeviceKind = details.kind;
+    final TextSelectionTapBehavior tapBehavior = _textEditingBehavior.getTapSelectionBehavior(
+      context,
+    );
     switch (_getEffectiveConsecutiveTapCount(details.consecutiveTapCount)) {
       case 1:
         _focusNode.requestFocus();
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
-          case TargetPlatform.iOS:
+        switch (tapBehavior) {
+          case TextSelectionTapBehavior.android:
+          case TextSelectionTapBehavior.fuchsia:
+          case TextSelectionTapBehavior.darwinTouch:
             // On mobile platforms the selection is set on tap up for the first
             // tap.
             break;
-          case TargetPlatform.macOS:
-          case TargetPlatform.linux:
-          case TargetPlatform.windows:
+          case TextSelectionTapBehavior.desktop:
+          case TextSelectionTapBehavior.darwinDesktop:
             hideToolbar();
             // It is impossible to extend the selection when the shift key is
             // pressed and the start of the selection has not been initialized.
@@ -774,9 +752,12 @@ class SelectableRegionState extends State<SelectableRegion>
             _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
         }
       case 2:
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.iOS:
-            if (kIsWeb && details.kind != null && !_isPrecisePointerDevice(details.kind!)) {
+        switch (tapBehavior) {
+          case TextSelectionTapBehavior.darwinTouch:
+            if (kIsWeb &&
+                defaultRuntimePlatform == RuntimePlatform.iOS &&
+                details.kind != null &&
+                !_isPrecisePointerDevice(details.kind!)) {
               // Double tap on iOS web triggers when a drag begins after the double tap.
               _doubleTapOffset = details.globalPosition;
               break;
@@ -786,28 +767,26 @@ class SelectableRegionState extends State<SelectableRegion>
             if (details.kind != null && !_isPrecisePointerDevice(details.kind!)) {
               _showHandles();
             }
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
-          case TargetPlatform.macOS:
-          case TargetPlatform.linux:
-          case TargetPlatform.windows:
+          case TextSelectionTapBehavior.android:
+          case TextSelectionTapBehavior.fuchsia:
+          case TextSelectionTapBehavior.desktop:
+          case TextSelectionTapBehavior.darwinDesktop:
             _selectWordAt(offset: details.globalPosition);
             _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
         }
       case 3:
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
-          case TargetPlatform.iOS:
+        switch (tapBehavior) {
+          case TextSelectionTapBehavior.android:
+          case TextSelectionTapBehavior.fuchsia:
+          case TextSelectionTapBehavior.darwinTouch:
             if (details.kind != null && _isPrecisePointerDevice(details.kind!)) {
               // Triple tap on static text is only supported on mobile
               // platforms using a precise pointer device.
               _selectParagraphAt(offset: details.globalPosition);
               _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
             }
-          case TargetPlatform.macOS:
-          case TargetPlatform.linux:
-          case TargetPlatform.windows:
+          case TextSelectionTapBehavior.desktop:
+          case TextSelectionTapBehavior.darwinDesktop:
             _selectParagraphAt(offset: details.globalPosition);
             _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
         }
@@ -829,6 +808,9 @@ class SelectableRegionState extends State<SelectableRegion>
   }
 
   void _handleMouseDragUpdate(TapDragUpdateDetails details) {
+    final TextSelectionTapBehavior tapBehavior = _textEditingBehavior.getTapSelectionBehavior(
+      context,
+    );
     switch (_getEffectiveConsecutiveTapCount(details.consecutiveTapCount)) {
       case 1:
         if (details.kind != null && !_isPrecisePointerDevice(details.kind!)) {
@@ -838,9 +820,9 @@ class SelectableRegionState extends State<SelectableRegion>
         _selectEndTo(offset: details.globalPosition, continuous: true);
         _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
       case 2:
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
+        switch (tapBehavior) {
+          case TextSelectionTapBehavior.android:
+          case TextSelectionTapBehavior.fuchsia:
             // Double tap + drag is only supported on Android when using a precise
             // pointer device or when not on the web.
             if (!kIsWeb || details.kind != null && _isPrecisePointerDevice(details.kind!)) {
@@ -851,8 +833,9 @@ class SelectableRegionState extends State<SelectableRegion>
               );
               _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
             }
-          case TargetPlatform.iOS:
+          case TextSelectionTapBehavior.darwinTouch:
             if (kIsWeb &&
+                defaultRuntimePlatform == RuntimePlatform.iOS &&
                 details.kind != null &&
                 !_isPrecisePointerDevice(details.kind!) &&
                 _doubleTapOffset != null) {
@@ -870,9 +853,8 @@ class SelectableRegionState extends State<SelectableRegion>
             if (details.kind != null && !_isPrecisePointerDevice(details.kind!)) {
               _showHandles();
             }
-          case TargetPlatform.macOS:
-          case TargetPlatform.linux:
-          case TargetPlatform.windows:
+          case TextSelectionTapBehavior.desktop:
+          case TextSelectionTapBehavior.darwinDesktop:
             _selectEndTo(
               offset: details.globalPosition,
               continuous: true,
@@ -881,10 +863,10 @@ class SelectableRegionState extends State<SelectableRegion>
             _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
         }
       case 3:
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
-          case TargetPlatform.iOS:
+        switch (tapBehavior) {
+          case TextSelectionTapBehavior.android:
+          case TextSelectionTapBehavior.fuchsia:
+          case TextSelectionTapBehavior.darwinTouch:
             // Triple tap + drag is only supported on mobile devices when using
             // a precise pointer device.
             if (details.kind != null && _isPrecisePointerDevice(details.kind!)) {
@@ -895,9 +877,8 @@ class SelectableRegionState extends State<SelectableRegion>
               );
               _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
             }
-          case TargetPlatform.macOS:
-          case TargetPlatform.linux:
-          case TargetPlatform.windows:
+          case TextSelectionTapBehavior.desktop:
+          case TextSelectionTapBehavior.darwinDesktop:
             _selectEndTo(
               offset: details.globalPosition,
               continuous: true,
@@ -917,20 +898,19 @@ class SelectableRegionState extends State<SelectableRegion>
     // device kind is not precise, for example at the end of a double tap + drag
     // to select on native iOS.
     final bool shouldShowSelectionOverlayOnMobile = !isPointerPrecise;
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
+    switch (_textEditingBehavior.getTapSelectionBehavior(context)) {
+      case TextSelectionTapBehavior.android:
+      case TextSelectionTapBehavior.fuchsia:
         if (shouldShowSelectionOverlayOnMobile) {
           _showHandles();
           _showToolbar();
         }
-      case TargetPlatform.iOS:
+      case TextSelectionTapBehavior.darwinTouch:
         if (shouldShowSelectionOverlayOnMobile) {
           _showToolbar();
         }
-      case TargetPlatform.macOS:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
+      case TextSelectionTapBehavior.desktop:
+      case TextSelectionTapBehavior.darwinDesktop:
         // The selection overlay is not shown on desktop platforms after a drag.
         break;
     }
@@ -940,7 +920,10 @@ class SelectableRegionState extends State<SelectableRegion>
   }
 
   void _handleMouseTapUp(TapDragUpDetails details) {
-    if (defaultTargetPlatform == TargetPlatform.iOS &&
+    final TextSelectionTapBehavior tapBehavior = _textEditingBehavior.getTapSelectionBehavior(
+      context,
+    );
+    if (tapBehavior == TextSelectionTapBehavior.darwinTouch &&
         _positionIsOnActiveSelection(globalPosition: details.globalPosition)) {
       // On iOS when the tap occurs on the previous selection, instead of
       // moving the selection, the context menu will be toggled.
@@ -954,32 +937,31 @@ class SelectableRegionState extends State<SelectableRegion>
     }
     switch (_getEffectiveConsecutiveTapCount(details.consecutiveTapCount)) {
       case 1:
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
-          case TargetPlatform.iOS:
+        switch (tapBehavior) {
+          case TextSelectionTapBehavior.android:
+          case TextSelectionTapBehavior.fuchsia:
+          case TextSelectionTapBehavior.darwinTouch:
             hideToolbar();
             _collapseSelectionAt(offset: details.globalPosition);
             _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
-          case TargetPlatform.macOS:
-          case TargetPlatform.linux:
-          case TargetPlatform.windows:
+          case TextSelectionTapBehavior.desktop:
+          case TextSelectionTapBehavior.darwinDesktop:
           // On desktop platforms the selection is set on tap down.
         }
       case 2:
         final bool isPointerPrecise = _isPrecisePointerDevice(details.kind);
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
+        switch (tapBehavior) {
+          case TextSelectionTapBehavior.android:
+          case TextSelectionTapBehavior.fuchsia:
             if (!isPointerPrecise) {
               // On Android, a double tap will only show the selection overlay after
               // the following tap up when the pointer device kind is not precise.
               _showHandles();
               _showToolbar();
             }
-          case TargetPlatform.iOS:
+          case TextSelectionTapBehavior.darwinTouch:
             if (!isPointerPrecise) {
-              if (kIsWeb) {
+              if (kIsWeb && defaultRuntimePlatform == RuntimePlatform.iOS) {
                 // Double tap on iOS web only triggers when a drag begins after the double tap.
                 break;
               }
@@ -987,9 +969,8 @@ class SelectableRegionState extends State<SelectableRegion>
               // the following tap up when the pointer device kind is not precise.
               _showToolbar();
             }
-          case TargetPlatform.macOS:
-          case TargetPlatform.linux:
-          case TargetPlatform.windows:
+          case TextSelectionTapBehavior.desktop:
+          case TextSelectionTapBehavior.darwinDesktop:
             // The selection overlay is not shown on desktop platforms
             // on a double click.
             break;
@@ -1018,7 +999,7 @@ class SelectableRegionState extends State<SelectableRegion>
     // Platforms besides Android will show the text selection handles when
     // the long press is initiated. Android shows the text selection handles when
     // the long press has ended, usually after a pointer up event is received.
-    if (defaultTargetPlatform != TargetPlatform.android) {
+    if (_textEditingBehavior.getTapSelectionBehavior(context) != TextSelectionTapBehavior.android) {
       _showHandles();
     }
     _updateSelectedContentIfNeeded();
@@ -1034,7 +1015,7 @@ class SelectableRegionState extends State<SelectableRegion>
     _finalizeSelection();
     _updateSelectedContentIfNeeded();
     _finalizeSelectableRegionStatus();
-    if (defaultTargetPlatform == TargetPlatform.android) {
+    if (_textEditingBehavior.getTapSelectionBehavior(context) == TextSelectionTapBehavior.android) {
       _showHandles();
     }
     _showToolbar();
@@ -1056,10 +1037,8 @@ class SelectableRegionState extends State<SelectableRegion>
     final bool toolbarIsVisible = _selectionOverlay?.toolbarIsVisible ?? false;
     _lastSecondaryTapDownPosition = details.globalPosition;
     _focusNode.requestFocus();
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.windows:
+    switch (_textEditingBehavior.getRightClickSelectionBehavior(context)) {
+      case TextRightClickBehavior.keepSelectionOrCollapse:
         // If _lastSecondaryTapDownPosition is within the current selection then
         // keep the current selection, if not then collapse it.
         final bool lastSecondaryTapDownPositionWasOnActiveSelection = _positionIsOnActiveSelection(
@@ -1075,15 +1054,15 @@ class SelectableRegionState extends State<SelectableRegion>
           return;
         }
         _collapseSelectionAt(offset: _lastSecondaryTapDownPosition!);
-      case TargetPlatform.iOS:
+      case TextRightClickBehavior.selectWord:
         _selectWordAt(offset: _lastSecondaryTapDownPosition!);
-      case TargetPlatform.macOS:
+      case TextRightClickBehavior.selectWordOrToggleToolbarAtSamePosition:
         if (previousSecondaryTapDownPosition == _lastSecondaryTapDownPosition && toolbarIsVisible) {
           hideToolbar();
           return;
         }
         _selectWordAt(offset: _lastSecondaryTapDownPosition!);
-      case TargetPlatform.linux:
+      case TextRightClickBehavior.hideToolbarOrKeepSelection:
         if (toolbarIsVisible) {
           hideToolbar();
           return;
@@ -1708,35 +1687,31 @@ class SelectableRegionState extends State<SelectableRegion>
   /// * [AdaptiveTextSelectionToolbar.getAdaptiveButtons], which builds the
   ///   button Widgets for the current platform given [ContextMenuButtonItem]s.
   List<ContextMenuButtonItem> get contextMenuButtonItems {
+    final TextEditingBehavior behavior = _textEditingBehavior;
     return SelectableRegion.getSelectableButtonItems(
       selectionGeometry: _selectionDelegate.value,
+      showShareBeforeSelectAll: behavior.showShareBeforeSelectAll(context),
       onCopy: () {
         _copy();
 
-        // On Android copy should clear the selection.
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
+        switch (_textEditingBehavior.getPostCopyBehavior(context)) {
+          case TextToolbarPostCopyBehavior.collapseSelection:
             clearSelection();
             _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
             _finalizeSelectableRegionStatus();
-          case TargetPlatform.iOS:
+          case TextToolbarPostCopyBehavior.hideToolbarKeepHandles:
             hideToolbar(false);
-          case TargetPlatform.linux:
-          case TargetPlatform.macOS:
-          case TargetPlatform.windows:
+          case TextToolbarPostCopyBehavior.hideToolbar:
             hideToolbar();
         }
       },
       onSelectAll: () {
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.iOS:
-          case TargetPlatform.fuchsia:
+        switch (_textEditingBehavior.getPostSelectAllBehavior(context)) {
+          case TextToolbarPostSelectAllBehavior.keepToolbar:
+          case TextToolbarPostSelectAllBehavior.keepToolbarAndBringIntoView:
             selectAll(SelectionChangedCause.toolbar);
-          case TargetPlatform.linux:
-          case TargetPlatform.macOS:
-          case TargetPlatform.windows:
+          case TextToolbarPostSelectAllBehavior.hideToolbar:
+          case TextToolbarPostSelectAllBehavior.hideToolbarAndBringIntoView:
             selectAll();
             hideToolbar();
         }
@@ -1744,18 +1719,14 @@ class SelectableRegionState extends State<SelectableRegion>
       onShare: () {
         _share();
 
-        // On Android, share should clear the selection.
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
+        switch (_textEditingBehavior.getPostCopyBehavior(context)) {
+          case TextToolbarPostCopyBehavior.collapseSelection:
             clearSelection();
             _selectionStatusNotifier.value = SelectableRegionSelectionStatus.changing;
             _finalizeSelectableRegionStatus();
-          case TargetPlatform.iOS:
+          case TextToolbarPostCopyBehavior.hideToolbarKeepHandles:
             hideToolbar(false);
-          case TargetPlatform.linux:
-          case TargetPlatform.macOS:
-          case TargetPlatform.windows:
+          case TextToolbarPostCopyBehavior.hideToolbar:
             hideToolbar();
         }
       },

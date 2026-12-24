@@ -136,6 +136,9 @@ enum _MediaQueryAspect {
 
   /// Specifies the aspect corresponding to [MediaQueryData.displayCornerRadii].
   displayCornerRadii,
+
+  /// Specifies the aspect corresponding to [MediaQueryData.formFactor].
+  formFactor,
 }
 
 /// Information about a piece of media (e.g., a window).
@@ -243,6 +246,7 @@ class MediaQueryData {
     this.wordSpacingOverride,
     this.paragraphSpacingOverride,
     this.displayCornerRadii,
+    this._formFactor,
   }) : _textScaleFactor = textScaleFactor,
        _textScaler = textScaler,
        assert(
@@ -361,7 +365,7 @@ class MediaQueryData {
       displayFeatures = view.displayFeatures,
       supportsShowingSystemContextMenu =
           platformData?.supportsShowingSystemContextMenu ??
-          view.platformDispatcher.supportsShowingSystemContextMenu,
+          view.platformDispatcher.capabilities.supportsShowingSystemContextMenu,
       lineHeightScaleFactorOverride =
           platformData?.lineHeightScaleFactorOverride ??
           view.platformDispatcher.lineHeightScaleFactorOverride,
@@ -372,7 +376,8 @@ class MediaQueryData {
       paragraphSpacingOverride =
           platformData?.paragraphSpacingOverride ??
           view.platformDispatcher.paragraphSpacingOverride,
-      displayCornerRadii = _displayCornerRadiiFromView(view);
+      displayCornerRadii = _displayCornerRadiiFromView(view),
+      _formFactor = platformData?._formFactor ?? defaultFormFactor;
 
   static TextScaler _textScalerFromView(ui.FlutterView view, MediaQueryData? platformData) {
     return platformData?.textScaler ?? SystemTextScaler._(view.platformDispatcher);
@@ -908,6 +913,13 @@ class MediaQueryData {
   ///    radii in physical pixels.
   final BorderRadius? displayCornerRadii;
 
+  /// The form factor of the device displaying this media (for example,
+  /// [FormFactor.mobile] or [FormFactor.desktop]).
+  ///
+  /// Defaults to [defaultFormFactor] when not explicitly specified.
+  FormFactor get formFactor => _formFactor ?? defaultFormFactor;
+  final FormFactor? _formFactor;
+
   /// The orientation of the media (e.g., whether the device is in landscape or
   /// portrait mode).
   Orientation get orientation {
@@ -947,6 +959,7 @@ class MediaQueryData {
     DeviceGestureSettings? gestureSettings,
     List<ui.DisplayFeature>? displayFeatures,
     bool? supportsShowingSystemContextMenu,
+    FormFactor? formFactor,
   }) {
     assert(textScaleFactor == null || textScaler == null);
     if (textScaleFactor != null) {
@@ -980,6 +993,7 @@ class MediaQueryData {
       wordSpacingOverride: wordSpacingOverride,
       paragraphSpacingOverride: paragraphSpacingOverride,
       displayCornerRadii: displayCornerRadii,
+      formFactor: formFactor ?? _formFactor,
     );
   }
 
@@ -1028,6 +1042,7 @@ class MediaQueryData {
       wordSpacingOverride: wordSpacingOverride,
       paragraphSpacingOverride: paragraphSpacingOverride,
       displayCornerRadii: displayCornerRadii,
+      formFactor: _formFactor,
     );
   }
 
@@ -1064,6 +1079,7 @@ class MediaQueryData {
       wordSpacingOverride: wordSpacingOverride,
       paragraphSpacingOverride: paragraphSpacingOverride,
       displayCornerRadii: displayCornerRadii,
+      formFactor: _formFactor,
     );
   }
 
@@ -1268,7 +1284,8 @@ class MediaQueryData {
         other.letterSpacingOverride == letterSpacingOverride &&
         other.wordSpacingOverride == wordSpacingOverride &&
         other.paragraphSpacingOverride == paragraphSpacingOverride &&
-        other.displayCornerRadii == displayCornerRadii;
+        other.displayCornerRadii == displayCornerRadii &&
+        other.formFactor == formFactor;
   }
 
   @override
@@ -1298,6 +1315,7 @@ class MediaQueryData {
       wordSpacingOverride,
       paragraphSpacingOverride,
       displayCornerRadii,
+      formFactor,
     ),
   );
 
@@ -1329,6 +1347,7 @@ class MediaQueryData {
       'wordSpacingOverride: $wordSpacingOverride',
       'paragraphSpacingOverride: $paragraphSpacingOverride',
       'displayCornerRadii: $displayCornerRadii',
+      'formFactor: $formFactor',
     ];
     return '${objectRuntimeType(this, 'MediaQueryData')}(${properties.join(', ')})';
   }
@@ -2344,6 +2363,28 @@ class MediaQuery extends InheritedModel<_MediaQueryAspect> {
   static BorderRadius? maybeDisplayCornerRadiiOf(BuildContext context) =>
       _maybeOf(context, _MediaQueryAspect.displayCornerRadii)?.displayCornerRadii;
 
+  /// Returns [MediaQueryData.formFactor] for the nearest [MediaQuery]
+  /// ancestor or throws an exception if no such ancestor exists.
+  ///
+  /// Use of this method will cause the given [context] to rebuild any time that
+  /// the [MediaQueryData.formFactor] property of the ancestor [MediaQuery]
+  /// changes.
+  ///
+  /// {@macro flutter.widgets.media_query.MediaQuery.dontUseOf}
+  static FormFactor formFactorOf(BuildContext context) =>
+      _of(context, _MediaQueryAspect.formFactor).formFactor;
+
+  /// Returns [MediaQueryData.formFactor] for the nearest [MediaQuery]
+  /// ancestor or null if no such ancestor exists.
+  ///
+  /// Use of this method will cause the given [context] to rebuild any time that
+  /// the [MediaQueryData.formFactor] property of the ancestor [MediaQuery]
+  /// changes.
+  ///
+  /// {@macro flutter.widgets.media_query.MediaQuery.dontUseMaybeOf}
+  static FormFactor? maybeFormFactorOf(BuildContext context) =>
+      _maybeOf(context, _MediaQueryAspect.formFactor)?.formFactor;
+
   @override
   bool updateShouldNotify(MediaQuery oldWidget) => data != oldWidget.data;
 
@@ -2408,6 +2449,7 @@ class MediaQuery extends InheritedModel<_MediaQueryAspect> {
               data.paragraphSpacingOverride != oldWidget.data.paragraphSpacingOverride,
             _MediaQueryAspect.displayCornerRadii =>
               data.displayCornerRadii != oldWidget.data.displayCornerRadii,
+            _MediaQueryAspect.formFactor => data.formFactor != oldWidget.data.formFactor,
           },
     );
   }
@@ -2559,12 +2601,17 @@ class _MediaQueryFromViewState extends State<_MediaQueryFromView> with WidgetsBi
   @override
   Widget build(BuildContext context) {
     MediaQueryData effectiveData = _data!;
-    // If we get our platformBrightness from the PlatformDispatcher (i.e. we have no parentData) replace it
-    // with the debugBrightnessOverride in non-release mode.
-    if (!kReleaseMode &&
-        _parentData == null &&
-        effectiveData.platformBrightness != debugBrightnessOverride) {
-      effectiveData = effectiveData.copyWith(platformBrightness: debugBrightnessOverride);
+    // If we get our platform-level settings from the PlatformDispatcher (i.e. we
+    // have no parentData), keep debug overrides in sync in non-release mode.
+    if (!kReleaseMode && _parentData == null) {
+      if (debugBrightnessOverride != null &&
+          effectiveData.platformBrightness != debugBrightnessOverride) {
+        effectiveData = effectiveData.copyWith(platformBrightness: debugBrightnessOverride);
+      }
+      final FormFactor currentFormFactor = defaultFormFactor;
+      if (effectiveData.formFactor != currentFormFactor) {
+        effectiveData = effectiveData.copyWith(formFactor: currentFormFactor);
+      }
     }
     return MediaQuery(data: effectiveData, child: widget.child);
   }

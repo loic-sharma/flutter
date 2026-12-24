@@ -519,8 +519,9 @@ class LengthLimitingTextInputFormatter extends TextInputFormatter {
   static MaxLengthEnforcement getDefaultMaxLengthEnforcement([TargetPlatform? platform]) {
     if (kIsWeb) {
       return MaxLengthEnforcement.truncateAfterCompositionEnds;
-    } else {
-      switch (platform ?? defaultTargetPlatform) {
+    }
+    if (platform != null) {
+      switch (platform) {
         case TargetPlatform.android:
         case TargetPlatform.windows:
           return MaxLengthEnforcement.enforced;
@@ -531,6 +532,11 @@ class LengthLimitingTextInputFormatter extends TextInputFormatter {
           return MaxLengthEnforcement.truncateAfterCompositionEnds;
       }
     }
+    if (defaultRuntimePlatform == RuntimePlatform.android ||
+        defaultRuntimePlatform == RuntimePlatform.windows) {
+      return MaxLengthEnforcement.enforced;
+    }
+    return MaxLengthEnforcement.truncateAfterCompositionEnds;
   }
 
   /// Truncate the given TextEditingValue to maxLength user-perceived

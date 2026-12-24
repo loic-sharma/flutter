@@ -433,17 +433,10 @@ class RenderView extends RenderObject with RenderObjectWithChildMixin<RenderBox>
     );
     final SystemUiOverlayStyle? upperOverlayStyle = layer!.find<SystemUiOverlayStyle>(top);
     // Only android has a customizable system navigation bar.
-    SystemUiOverlayStyle? lowerOverlayStyle;
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-        lowerOverlayStyle = layer!.find<SystemUiOverlayStyle>(bottom);
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.iOS:
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
-        break;
-    }
+    final isAndroid = defaultRuntimePlatform == RuntimePlatform.android;
+    final SystemUiOverlayStyle? lowerOverlayStyle = isAndroid
+        ? layer!.find<SystemUiOverlayStyle>(bottom)
+        : null;
     // If there are no overlay style in the UI don't bother updating.
     if (upperOverlayStyle == null && lowerOverlayStyle == null) {
       return;
@@ -472,7 +465,6 @@ class RenderView extends RenderObject with RenderObjectWithChildMixin<RenderBox>
     // This is done for developer convenience as it allows setting both status bar style and
     // navigation bar style using only one annotated region layer (for instance the one
     // automatically created by an [AppBar]).
-    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
     final SystemUiOverlayStyle definedOverlayStyle = (upperOverlayStyle ?? lowerOverlayStyle)!;
     final overlayStyle = SystemUiOverlayStyle(
       statusBarBrightness: definedOverlayStyle.statusBarBrightness,

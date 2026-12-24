@@ -11,11 +11,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'basic.dart';
+import 'binding.dart';
 import 'debug.dart';
 import 'framework.dart';
 import 'gesture_detector.dart';
 import 'navigator.dart';
 import 'transitions.dart';
+import 'view.dart';
 
 /// A widget that modifies the size of the [SemanticsNode.rect] created by its
 /// child widget.
@@ -203,17 +205,16 @@ class ModalBarrier extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     assert(!dismissible || semanticsLabel == null || debugCheckHasDirectionality(context));
-    final bool platformSupportsDismissingBarrier;
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        platformSupportsDismissingBarrier = false;
-      case TargetPlatform.android:
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-        platformSupportsDismissingBarrier = true;
-    }
+    final bool platformSupportsDismissingBarrier =
+        View.maybeOf(context)
+            ?.platformDispatcher
+            .accessibilityFeatures
+            .supportsModalBarrierDismissal ??
+        WidgetsBinding
+            .instance
+            .platformDispatcher
+            .accessibilityFeatures
+            .supportsModalBarrierDismissal;
     final bool semanticsDismissible = dismissible && platformSupportsDismissingBarrier;
     final bool modalBarrierSemanticsDismissible =
         barrierSemanticsDismissible ?? semanticsDismissible;

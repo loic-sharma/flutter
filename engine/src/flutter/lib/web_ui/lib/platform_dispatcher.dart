@@ -133,9 +133,13 @@ abstract class PlatformDispatcher {
 
   double get textScaleFactor;
 
-  bool get nativeSpellCheckServiceDefined => false;
+  PlatformCapabilities get capabilities => const PlatformCapabilities();
 
-  bool get supportsShowingSystemContextMenu => false;
+  @Deprecated('Use PlatformDispatcher.capabilities.nativeSpellCheckServiceDefined instead.')
+  bool get nativeSpellCheckServiceDefined => capabilities.nativeSpellCheckServiceDefined;
+
+  @Deprecated('Use PlatformDispatcher.capabilities.supportsShowingSystemContextMenu instead.')
+  bool get supportsShowingSystemContextMenu => capabilities.supportsShowingSystemContextMenu;
 
   bool get brieflyShowPassword => true;
 
@@ -668,4 +672,78 @@ class HitTestResponse {
   const HitTestResponse({required this.hasPlatformView});
   static const HitTestResponse empty = HitTestResponse(hasPlatformView: false);
   final bool hasPlatformView;
+}
+
+class PlatformCapabilities {
+  const PlatformCapabilities({
+    this.nativeSpellCheckServiceDefined = false,
+    this.supportsShowingSystemContextMenu = false,
+    this.supportsStylusHandwriting = false,
+    this.supportsShare = false,
+    this.supportsLookUp = false,
+    this.supportsSearchWeb = false,
+  });
+
+  final bool nativeSpellCheckServiceDefined;
+  final bool supportsShowingSystemContextMenu;
+  final bool supportsStylusHandwriting;
+  final bool supportsShare;
+  final bool supportsLookUp;
+  final bool supportsSearchWeb;
+
+  PlatformCapabilities copyWith({
+    bool? nativeSpellCheckServiceDefined,
+    bool? supportsShowingSystemContextMenu,
+    bool? supportsStylusHandwriting,
+    bool? supportsShare,
+    bool? supportsLookUp,
+    bool? supportsSearchWeb,
+  }) {
+    return PlatformCapabilities(
+      nativeSpellCheckServiceDefined:
+          nativeSpellCheckServiceDefined ?? this.nativeSpellCheckServiceDefined,
+      supportsShowingSystemContextMenu:
+          supportsShowingSystemContextMenu ?? this.supportsShowingSystemContextMenu,
+      supportsStylusHandwriting: supportsStylusHandwriting ?? this.supportsStylusHandwriting,
+      supportsShare: supportsShare ?? this.supportsShare,
+      supportsLookUp: supportsLookUp ?? this.supportsLookUp,
+      supportsSearchWeb: supportsSearchWeb ?? this.supportsSearchWeb,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is PlatformCapabilities &&
+        other.nativeSpellCheckServiceDefined == nativeSpellCheckServiceDefined &&
+        other.supportsShowingSystemContextMenu == supportsShowingSystemContextMenu &&
+        other.supportsStylusHandwriting == supportsStylusHandwriting &&
+        other.supportsShare == supportsShare &&
+        other.supportsLookUp == supportsLookUp &&
+        other.supportsSearchWeb == supportsSearchWeb;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    nativeSpellCheckServiceDefined,
+    supportsShowingSystemContextMenu,
+    supportsStylusHandwriting,
+    supportsShare,
+    supportsLookUp,
+    supportsSearchWeb,
+  );
+
+  @override
+  String toString() {
+    return 'PlatformCapabilities('
+        'nativeSpellCheckServiceDefined: $nativeSpellCheckServiceDefined, '
+        'supportsShowingSystemContextMenu: $supportsShowingSystemContextMenu, '
+        'supportsStylusHandwriting: $supportsStylusHandwriting, '
+        'supportsShare: $supportsShare, '
+        'supportsLookUp: $supportsLookUp, '
+        'supportsSearchWeb: $supportsSearchWeb'
+        ')';
+  }
 }

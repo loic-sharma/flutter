@@ -16,6 +16,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import 'framework.dart';
+import 'media_query.dart';
 import 'overscroll_indicator.dart';
 import 'scroll_physics.dart';
 import 'scroll_view.dart';
@@ -24,6 +25,47 @@ import 'scrollable_helpers.dart';
 import 'scrollbar.dart';
 
 const Color _kDefaultGlowColor = Color(0xFFFFFFFF);
+
+RuntimePlatform _effectiveScrollRuntimePlatform(ScrollBehavior behavior, BuildContext context) {
+  final TargetPlatform platform = behavior.getPlatform(context);
+  if (platform != defaultTargetPlatform) {
+    return switch (platform) {
+      TargetPlatform.android => RuntimePlatform.android,
+      TargetPlatform.fuchsia => RuntimePlatform.fuchsia,
+      TargetPlatform.iOS => RuntimePlatform.iOS,
+      TargetPlatform.linux => RuntimePlatform.linux,
+      TargetPlatform.macOS => RuntimePlatform.macOS,
+      TargetPlatform.windows => RuntimePlatform.windows,
+    };
+  }
+  return defaultRuntimePlatform;
+}
+
+FormFactor _effectiveScrollFormFactor(
+  ScrollBehavior behavior,
+  BuildContext context, {
+  bool registerDependency = true,
+}) {
+  final TargetPlatform platform = behavior.getPlatform(context);
+  if (platform != defaultTargetPlatform) {
+    return switch (platform) {
+      TargetPlatform.android || TargetPlatform.fuchsia || TargetPlatform.iOS => FormFactor.mobile,
+      TargetPlatform.linux || TargetPlatform.macOS || TargetPlatform.windows => FormFactor.desktop,
+    };
+  }
+  if (registerDependency) {
+    return MediaQuery.maybeFormFactorOf(context) ?? defaultFormFactor;
+  }
+  return context.getInheritedWidgetOfExactType<MediaQuery>()?.data.formFactor ?? defaultFormFactor;
+}
+
+bool _defaultAllowsScrollbarThumbInteraction(ScrollBehavior behavior, BuildContext context) {
+  if (_effectiveScrollRuntimePlatform(behavior, context) == RuntimePlatform.fuchsia) {
+    return false;
+  }
+  return _effectiveScrollFormFactor(behavior, context, registerDependency: false) ==
+      FormFactor.mobile;
+}
 
 /// Device types that scrollables should accept drag gestures from by default.
 const Set<PointerDeviceKind> _kTouchLikeDeviceTypes = <PointerDeviceKind>{
@@ -125,16 +167,10 @@ class ScrollBehavior {
   /// create drag gestures for non-Apple platforms, and
   /// [MultitouchDragStrategy.averageBoundaryPointers] for Apple platforms.
   MultitouchDragStrategy getMultitouchDragStrategy(BuildContext context) {
-    switch (getPlatform(context)) {
-      case TargetPlatform.macOS:
-      case TargetPlatform.iOS:
-        return MultitouchDragStrategy.averageBoundaryPointers;
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-        return MultitouchDragStrategy.latestPointer;
+    if (_effectiveScrollRuntimePlatform(this, context).isDarwin) {
+      return MultitouchDragStrategy.averageBoundaryPointers;
     }
+    return MultitouchDragStrategy.latestPointer;
   }
 
   /// A set of [LogicalKeyboardKey]s that, when any or all are pressed in
@@ -160,17 +196,11 @@ class ScrollBehavior {
   Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) {
     // When modifying this function, consider modifying the implementation in
     // the Material and Cupertino subclasses as well.
-    switch (getPlatform(context)) {
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
-        assert(details.controller != null);
-        return RawScrollbar(controller: details.controller, child: child);
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.iOS:
-        return child;
+    if (_effectiveScrollFormFactor(this, context) == FormFactor.desktop) {
+      assert(details.controller != null);
+      return RawScrollbar(controller: details.controller, child: child);
     }
+    return child;
   }
 
   /// Applies a [GlowingOverscrollIndicator] to the child widget on
@@ -178,20 +208,15 @@ class ScrollBehavior {
   Widget buildOverscrollIndicator(BuildContext context, Widget child, ScrollableDetails details) {
     // When modifying this function, consider modifying the implementation in
     // the Material and Cupertino subclasses as well.
-    switch (getPlatform(context)) {
-      case TargetPlatform.iOS:
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
-        return child;
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-        return GlowingOverscrollIndicator(
-          axisDirection: details.direction,
-          color: _kDefaultGlowColor,
-          child: child,
-        );
+    final RuntimePlatform platform = _effectiveScrollRuntimePlatform(this, context);
+    if (platform == RuntimePlatform.android || platform == RuntimePlatform.fuchsia) {
+      return GlowingOverscrollIndicator(
+        axisDirection: details.direction,
+        color: _kDefaultGlowColor,
+        child: child,
+      );
     }
+    return child;
   }
 
   /// Specifies the type of velocity tracker to use in the descendant
@@ -211,17 +236,14 @@ class ScrollBehavior {
   /// [IOSScrollViewFlingVelocityTracker] on iOS and macOS for each new pointer,
   /// and a new [VelocityTracker] on other platforms for each new pointer.
   GestureVelocityTrackerBuilder velocityTrackerBuilder(BuildContext context) {
-    switch (getPlatform(context)) {
-      case TargetPlatform.iOS:
-        return (PointerEvent event) => IOSScrollViewFlingVelocityTracker(event.kind);
-      case TargetPlatform.macOS:
+    final RuntimePlatform platform = _effectiveScrollRuntimePlatform(this, context);
+    if (platform.isDarwin) {
+      if (_effectiveScrollFormFactor(this, context) == FormFactor.desktop) {
         return (PointerEvent event) => MacOSScrollViewFlingVelocityTracker(event.kind);
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        return (PointerEvent event) => VelocityTracker.withKind(event.kind);
+      }
+      return (PointerEvent event) => IOSScrollViewFlingVelocityTracker(event.kind);
     }
+    return (PointerEvent event) => VelocityTracker.withKind(event.kind);
   }
 
   static const ScrollPhysics _bouncingPhysics = BouncingScrollPhysics(
@@ -243,17 +265,14 @@ class ScrollBehavior {
   ScrollPhysics getScrollPhysics(BuildContext context) {
     // When modifying this function, consider modifying the implementation in
     // the Material and Cupertino subclasses as well.
-    switch (getPlatform(context)) {
-      case TargetPlatform.iOS:
-        return _bouncingPhysics;
-      case TargetPlatform.macOS:
+    final RuntimePlatform platform = _effectiveScrollRuntimePlatform(this, context);
+    if (platform.isDarwin) {
+      if (_effectiveScrollFormFactor(this, context) == FormFactor.desktop) {
         return _bouncingDesktopPhysics;
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        return _clampingPhysics;
+      }
+      return _bouncingPhysics;
     }
+    return _clampingPhysics;
   }
 
   /// Called whenever a [ScrollConfiguration] is rebuilt with a new
@@ -273,6 +292,32 @@ class ScrollBehavior {
   /// Defaults to [ScrollViewKeyboardDismissBehavior.manual].
   ScrollViewKeyboardDismissBehavior getKeyboardDismissBehavior(BuildContext context) =>
       ScrollViewKeyboardDismissBehavior.manual;
+
+  /// Whether dragging a scrollbar thumb can scroll past the scrollable's
+  /// extents into overscroll when the [ScrollPhysics] permits it.
+  ///
+  /// This method is invoked from pointer gesture callbacks rather than during
+  /// `build`, so implementations should avoid registering [InheritedWidget]
+  /// dependencies on `context` (for example, prefer
+  /// `context.getInheritedWidgetOfExactType` over `dependOnInheritedWidgetOfExactType`).
+  ///
+  /// Defaults to `true` on mobile platforms other than Fuchsia, and `false`
+  /// otherwise.
+  bool allowsScrollbarThumbOverscroll(BuildContext context) =>
+      _defaultAllowsScrollbarThumbInteraction(this, context);
+
+  /// Whether releasing a fast drag on a scrollbar thumb imparts ballistic fling
+  /// velocity to the scrollable.
+  ///
+  /// This method is invoked from pointer gesture callbacks rather than during
+  /// `build`, so implementations should avoid registering [InheritedWidget]
+  /// dependencies on `context` (for example, prefer
+  /// `context.getInheritedWidgetOfExactType` over `dependOnInheritedWidgetOfExactType`).
+  ///
+  /// Defaults to `true` on mobile platforms other than Fuchsia, and `false`
+  /// otherwise.
+  bool allowsScrollbarThumbFling(BuildContext context) =>
+      _defaultAllowsScrollbarThumbInteraction(this, context);
 
   @override
   String toString() => objectRuntimeType(this, 'ScrollBehavior');
@@ -365,6 +410,22 @@ class _WrappedScrollBehavior implements ScrollBehavior {
   @override
   ScrollViewKeyboardDismissBehavior getKeyboardDismissBehavior(BuildContext context) {
     return keyboardDismissBehavior ?? delegate.getKeyboardDismissBehavior(context);
+  }
+
+  @override
+  bool allowsScrollbarThumbOverscroll(BuildContext context) {
+    if (platform != null) {
+      return platform == TargetPlatform.iOS || platform == TargetPlatform.android;
+    }
+    return delegate.allowsScrollbarThumbOverscroll(context);
+  }
+
+  @override
+  bool allowsScrollbarThumbFling(BuildContext context) {
+    if (platform != null) {
+      return platform == TargetPlatform.iOS || platform == TargetPlatform.android;
+    }
+    return delegate.allowsScrollbarThumbFling(context);
   }
 
   @override

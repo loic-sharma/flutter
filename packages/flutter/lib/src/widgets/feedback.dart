@@ -4,11 +4,104 @@
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import 'framework.dart';
 import 'gesture_detector.dart';
+
+/// Describes how [Feedback] provides platform-specific acoustic and/or haptic
+/// feedback for user interactions.
+///
+/// Subclass this class and provide it via [FeedbackConfiguration] to customize
+/// feedback conventions for a subtree or an out-of-tree platform.
+@immutable
+class FeedbackBehavior {
+  /// Creates a default [FeedbackBehavior].
+  const FeedbackBehavior();
+
+  /// Provides platform-specific feedback for a tap.
+  ///
+  /// On Android and Fuchsia, plays [SystemSoundType.click]. On other platforms,
+  /// this is a no-op.
+  Future<void> tap(BuildContext context) {
+    final RuntimePlatform platform = defaultRuntimePlatform;
+    if (platform == RuntimePlatform.android || platform == RuntimePlatform.fuchsia) {
+      return SystemSound.play(SystemSoundType.click);
+    }
+    return Future<void>.value();
+  }
+
+  /// Provides platform-specific feedback for a long press.
+  ///
+  /// On Android and Fuchsia, triggers [HapticFeedback.vibrate]. On iOS, plays
+  /// [SystemSoundType.click] alongside [HapticFeedback.heavyImpact]. On other
+  /// platforms, this is a no-op.
+  Future<void> longPress(BuildContext context) {
+    final RuntimePlatform platform = defaultRuntimePlatform;
+    if (platform == RuntimePlatform.android || platform == RuntimePlatform.fuchsia) {
+      return HapticFeedback.vibrate();
+    }
+    if (platform == RuntimePlatform.iOS) {
+      return Future.wait(<Future<void>>[
+        SystemSound.play(SystemSoundType.click),
+        HapticFeedback.heavyImpact(),
+      ]);
+    }
+    return Future<void>.value();
+  }
+
+  /// Called whenever a [FeedbackConfiguration] is rebuilt with a new
+  /// [FeedbackBehavior] of the same [runtimeType].
+  ///
+  /// If the new instance represents different behavior than the old instance,
+  /// return true so widgets that depend on [FeedbackConfiguration.of] rebuild.
+  bool shouldNotify(covariant FeedbackBehavior oldBehavior) => false;
+
+  @override
+  String toString() => objectRuntimeType(this, 'FeedbackBehavior');
+}
+
+/// Controls how [Feedback] behaves for descendants in a subtree.
+///
+/// Wrap a subtree in [FeedbackConfiguration] with a custom [FeedbackBehavior]
+/// to override tap and long-press acoustic/haptic feedback conventions.
+class FeedbackConfiguration extends InheritedWidget {
+  /// Creates a widget that configures [Feedback] behavior for its descendants.
+  const FeedbackConfiguration({super.key, required this.behavior, required super.child});
+
+  /// The [FeedbackBehavior] used by [Feedback] in this subtree.
+  final FeedbackBehavior behavior;
+
+  /// Returns the [FeedbackBehavior] for the closest [FeedbackConfiguration]
+  /// ancestor and registers a rebuild dependency, or returns a default
+  /// [FeedbackBehavior] if none is in scope.
+  static FeedbackBehavior of(BuildContext context) {
+    final FeedbackConfiguration? configuration = context
+        .dependOnInheritedWidgetOfExactType<FeedbackConfiguration>();
+    return configuration?.behavior ?? const FeedbackBehavior();
+  }
+
+  /// Returns the [FeedbackBehavior] for the closest [FeedbackConfiguration]
+  /// ancestor without registering a rebuild dependency, or null if none is in
+  /// scope.
+  static FeedbackBehavior? maybeOf(BuildContext context) {
+    final FeedbackConfiguration? configuration = context
+        .getInheritedWidgetOfExactType<FeedbackConfiguration>();
+    return configuration?.behavior;
+  }
+
+  @override
+  bool updateShouldNotify(FeedbackConfiguration oldWidget) {
+    return behavior.runtimeType != oldWidget.behavior.runtimeType ||
+        (behavior != oldWidget.behavior && behavior.shouldNotify(oldWidget.behavior));
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DiagnosticsProperty<FeedbackBehavior>('behavior', behavior));
+  }
+}
 
 /// Provides platform-specific acoustic and/or haptic feedback for certain
 /// actions.
@@ -90,16 +183,9 @@ abstract final class Feedback {
   ///    [GestureTapCallback].
   static Future<void> forTap(BuildContext context) async {
     context.findRenderObject()!.sendSemanticsEvent(const TapSemanticEvent());
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-        return SystemSound.play(SystemSoundType.click);
-      case TargetPlatform.iOS:
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
-        return Future<void>.value();
-    }
+    final FeedbackBehavior behavior =
+        FeedbackConfiguration.maybeOf(context) ?? const FeedbackBehavior();
+    return behavior.tap(context);
   }
 
   /// Wraps a [GestureTapCallback] to provide platform specific feedback for a
@@ -135,20 +221,9 @@ abstract final class Feedback {
   ///    executing a [GestureLongPressCallback].
   static Future<void> forLongPress(BuildContext context) {
     context.findRenderObject()!.sendSemanticsEvent(const LongPressSemanticsEvent());
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-        return HapticFeedback.vibrate();
-      case TargetPlatform.iOS:
-        return Future.wait(<Future<void>>[
-          SystemSound.play(SystemSoundType.click),
-          HapticFeedback.heavyImpact(),
-        ]);
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
-        return Future<void>.value();
-    }
+    final FeedbackBehavior behavior =
+        FeedbackConfiguration.maybeOf(context) ?? const FeedbackBehavior();
+    return behavior.longPress(context);
   }
 
   /// Wraps a [GestureLongPressCallback] to provide platform specific feedback

@@ -34,6 +34,7 @@ import 'dart:ui'
         KeyDataCallback,
         Locale,
         Offset,
+        PlatformCapabilities,
         PlatformDispatcher,
         PlatformMessageCallback,
         PlatformMessageResponseCallback,
@@ -89,6 +90,8 @@ bool debugAssertAllFoundationVarsUnset(
   assert(() {
     if (debugPrint != debugPrintOverride ||
         debugDefaultTargetPlatformOverride != null ||
+        debugDefaultRuntimePlatformOverride != null ||
+        debugDefaultFormFactorOverride != null ||
         debugDoublePrecision != null ||
         debugBrightnessOverride != null ||
         debugViewMetricsOverrides.isNotEmpty) {
@@ -1552,7 +1555,11 @@ class _DebugViewMetricsPlatformDispatcher implements ui.PlatformDispatcher {
   List<ui.Locale> get locales => _dispatcher.locales;
 
   @override
-  bool get nativeSpellCheckServiceDefined => _dispatcher.nativeSpellCheckServiceDefined;
+  ui.PlatformCapabilities get capabilities => _dispatcher.capabilities;
+
+  @override
+  bool get nativeSpellCheckServiceDefined =>
+      _dispatcher.capabilities.nativeSpellCheckServiceDefined;
 
   @override
   bool get brieflyShowPassword => _dispatcher.brieflyShowPassword;
@@ -1564,7 +1571,8 @@ class _DebugViewMetricsPlatformDispatcher implements ui.PlatformDispatcher {
   bool get semanticsEnabled => _dispatcher.semanticsEnabled;
 
   @override
-  bool get supportsShowingSystemContextMenu => _dispatcher.supportsShowingSystemContextMenu;
+  bool get supportsShowingSystemContextMenu =>
+      _dispatcher.capabilities.supportsShowingSystemContextMenu;
 
   @override
   String? get systemFontFamily => _dispatcher.systemFontFamily;
@@ -1890,6 +1898,9 @@ class _DebugAccessibilityFeatures implements ui.AccessibilityFeatures {
   @override
   bool get supportsAnnounce => _override.supportsAnnounce ?? _features.supportsAnnounce;
 
+  @override
+  bool get supportsModalBarrierDismissal => _features.supportsModalBarrierDismissal;
+
   // ui.AccessibilityFeatures compares by value (after a runtimeType check that
   // excludes this class), so this does the same among its own instances.
   @override
@@ -1900,7 +1911,7 @@ class _DebugAccessibilityFeatures implements ui.AccessibilityFeatures {
   @override
   int get hashCode => _flags.hashCode;
 
-  (bool, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool) get _flags => (
+  (bool, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool) get _flags => (
     accessibleNavigation,
     invertColors,
     disableAnimations,
@@ -1912,6 +1923,7 @@ class _DebugAccessibilityFeatures implements ui.AccessibilityFeatures {
     autoPlayAnimatedImages,
     autoPlayVideos,
     deterministicCursor,
+    supportsModalBarrierDismissal,
   );
 
   @override
@@ -1928,6 +1940,7 @@ class _DebugAccessibilityFeatures implements ui.AccessibilityFeatures {
       if (autoPlayAnimatedImages) 'autoPlayAnimatedImages',
       if (autoPlayVideos) 'autoPlayVideos',
       if (deterministicCursor) 'deterministicCursor',
+      if (supportsModalBarrierDismissal) 'supportsModalBarrierDismissal',
     ];
     return 'AccessibilityFeatures$features';
   }

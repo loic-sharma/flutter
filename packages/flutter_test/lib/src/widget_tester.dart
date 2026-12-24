@@ -305,15 +305,31 @@ class TargetPlatformVariant extends TestVariant<TargetPlatform> {
   String describeValue(TargetPlatform value) => value.toString();
 
   @override
-  Future<TargetPlatform?> setUp(TargetPlatform value) async {
-    final TargetPlatform? previousTargetPlatform = debugDefaultTargetPlatformOverride;
+  Future<(TargetPlatform?, RuntimePlatform?, FormFactor?)> setUp(TargetPlatform value) async {
+    final (TargetPlatform?, RuntimePlatform?, FormFactor?) previous = (
+      debugDefaultTargetPlatformOverride,
+      debugDefaultRuntimePlatformOverride,
+      debugDefaultFormFactorOverride,
+    );
     debugDefaultTargetPlatformOverride = value;
-    return previousTargetPlatform;
+    debugDefaultRuntimePlatformOverride = null;
+    debugDefaultFormFactorOverride = null;
+    return previous;
   }
 
   @override
-  Future<void> tearDown(TargetPlatform value, TargetPlatform? memento) async {
-    debugDefaultTargetPlatformOverride = memento;
+  Future<void> tearDown(
+    TargetPlatform value,
+    (TargetPlatform?, RuntimePlatform?, FormFactor?) memento,
+  ) async {
+    final (
+      TargetPlatform? previousTargetPlatform,
+      RuntimePlatform? previousRuntimePlatform,
+      FormFactor? previousFormFactor,
+    ) = memento;
+    debugDefaultTargetPlatformOverride = previousTargetPlatform;
+    debugDefaultRuntimePlatformOverride = previousRuntimePlatform;
+    debugDefaultFormFactorOverride = previousFormFactor;
   }
 }
 

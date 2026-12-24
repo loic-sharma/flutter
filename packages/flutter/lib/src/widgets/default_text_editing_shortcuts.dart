@@ -5,7 +5,6 @@
 /// @docImport 'app.dart';
 library;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 
@@ -14,6 +13,7 @@ import 'focus_traversal.dart';
 import 'framework.dart';
 import 'scrollable_helpers.dart';
 import 'shortcuts.dart';
+import 'text_editing_configuration.dart';
 import 'text_editing_intents.dart';
 
 /// A widget with the shortcuts used for the default text editing behavior.
@@ -162,7 +162,23 @@ import 'text_editing_intents.dart';
 class DefaultTextEditingShortcuts extends StatelessWidget {
   /// Creates a [DefaultTextEditingShortcuts] widget that provides the default text editing
   /// shortcuts on the current platform.
-  const DefaultTextEditingShortcuts({super.key, required this.child});
+  ///
+  /// When [shortcuts] or [disablingShortcuts] are omitted, they are resolved
+  /// from [TextEditingConfiguration.of].
+  const DefaultTextEditingShortcuts({
+    super.key,
+    this.shortcuts,
+    this.disablingShortcuts,
+    required this.child,
+  });
+
+  /// Optional custom text editing shortcuts that override those provided by
+  /// [TextEditingConfiguration].
+  final Map<ShortcutActivator, Intent>? shortcuts;
+
+  /// Optional disabling shortcuts that override those provided by
+  /// [TextEditingConfiguration].
+  final Map<ShortcutActivator, Intent>? disablingShortcuts;
 
   /// {@macro flutter.widgets.ProxyWidget.child}
   final Widget child;
@@ -958,52 +974,50 @@ class DefaultTextEditingShortcuts extends StatelessWidget {
             DoNothingAndStopPropagationTextIntent(),
       };
 
-  static Map<ShortcutActivator, Intent> get _shortcuts {
-    return switch (defaultTargetPlatform) {
-      TargetPlatform.android => _androidShortcuts,
-      TargetPlatform.fuchsia => _fuchsiaShortcuts,
-      TargetPlatform.iOS => _iOSShortcuts,
-      TargetPlatform.linux => _linuxShortcuts,
-      TargetPlatform.macOS => _macShortcuts,
-      TargetPlatform.windows => _windowsShortcuts,
-    };
-  }
+  /// The default text editing shortcuts for Android.
+  static Map<ShortcutActivator, Intent> get androidShortcuts => _androidShortcuts;
 
-  Map<ShortcutActivator, Intent>? _getDisablingShortcut() {
-    if (kIsWeb) {
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.linux:
-          return <ShortcutActivator, Intent>{
-            ..._webDisablingTextShortcuts,
-            for (final ShortcutActivator activator in _linuxNumpadShortcuts.keys)
-              activator as SingleActivator: const DoNothingAndStopPropagationTextIntent(),
-          };
-        case TargetPlatform.android:
-        case TargetPlatform.fuchsia:
-        case TargetPlatform.windows:
-        case TargetPlatform.iOS:
-        case TargetPlatform.macOS:
-          return _webDisablingTextShortcuts;
-      }
-    }
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        return null;
-      case TargetPlatform.iOS:
-        return _iOSDisablingTextShortcuts;
-      case TargetPlatform.macOS:
-        return _macDisablingTextShortcuts;
-    }
-  }
+  /// The default text editing shortcuts for Fuchsia.
+  static Map<ShortcutActivator, Intent> get fuchsiaShortcuts => _fuchsiaShortcuts;
+
+  /// The default text editing shortcuts for iOS.
+  static Map<ShortcutActivator, Intent> get iOSShortcuts => _iOSShortcuts;
+
+  /// The default text editing shortcuts for Linux.
+  static Map<ShortcutActivator, Intent> get linuxShortcuts => _linuxShortcuts;
+
+  /// The default text editing shortcuts for macOS.
+  static Map<ShortcutActivator, Intent> get macOSShortcuts => _macShortcuts;
+
+  /// The default text editing shortcuts for Windows.
+  static Map<ShortcutActivator, Intent> get windowsShortcuts => _windowsShortcuts;
+
+  /// The default disabling text editing shortcuts for web platforms.
+  static Map<ShortcutActivator, Intent> get webDisablingShortcuts => _webDisablingTextShortcuts;
+
+  /// The default disabling text editing shortcuts for Linux on web.
+  static Map<ShortcutActivator, Intent> get linuxWebDisablingShortcuts =>
+      <ShortcutActivator, Intent>{
+        ..._webDisablingTextShortcuts,
+        for (final ShortcutActivator activator in _linuxNumpadShortcuts.keys)
+          activator as SingleActivator: const DoNothingAndStopPropagationTextIntent(),
+      };
+
+  /// The default disabling text editing shortcuts for iOS.
+  static Map<ShortcutActivator, Intent> get iOSDisablingShortcuts => _iOSDisablingTextShortcuts;
+
+  /// The default disabling text editing shortcuts for macOS.
+  static Map<ShortcutActivator, Intent> get macOSDisablingShortcuts => _macDisablingTextShortcuts;
 
   @override
   Widget build(BuildContext context) {
+    final TextEditingBehavior? behavior = (shortcuts == null || disablingShortcuts == null)
+        ? TextEditingConfiguration.of(context)
+        : null;
     Widget result = child;
-    final Map<ShortcutActivator, Intent>? disablingShortcut = _getDisablingShortcut();
-    if (disablingShortcut != null) {
+    final Map<ShortcutActivator, Intent>? effectiveDisablingShortcut =
+        disablingShortcuts ?? behavior!.getDisablingShortcuts(context);
+    if (effectiveDisablingShortcut != null) {
       // These shortcuts make sure of the following:
       //
       // 1. Shortcuts fired when an EditableText is focused are ignored and
@@ -1014,13 +1028,13 @@ class DefaultTextEditingShortcuts extends StatelessWidget {
       //    unhandled elsewhere.
       result = Shortcuts(
         debugLabel: '<Web Disabling Text Editing Shortcuts>',
-        shortcuts: disablingShortcut,
+        shortcuts: effectiveDisablingShortcut,
         child: result,
       );
     }
     return Shortcuts(
       debugLabel: '<Default Text Editing Shortcuts>',
-      shortcuts: _shortcuts,
+      shortcuts: shortcuts ?? behavior!.getShortcuts(context),
       child: result,
     );
   }

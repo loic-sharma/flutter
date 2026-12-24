@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import 'framework.dart';
+import 'media_query.dart';
 import 'scroll_configuration.dart';
 import 'scroll_controller.dart';
 
@@ -26,6 +27,24 @@ const Set<TargetPlatform> _kMobilePlatforms = <TargetPlatform>{
   TargetPlatform.iOS,
   TargetPlatform.fuchsia,
 };
+
+/// Configures whether descendant [ScrollView]s automatically inherit a
+/// [PrimaryScrollController].
+enum PrimaryScrollControllerInheritanceBehavior {
+  /// Automatically inherit the [PrimaryScrollController] based on device form
+  /// factor (on [FormFactor.mobile] devices by default) and
+  /// [PrimaryScrollController.scrollDirection].
+  automatic,
+
+  /// Always allow descendant [ScrollView]s matching
+  /// [PrimaryScrollController.scrollDirection] to automatically inherit this
+  /// controller, regardless of platform or device kind.
+  always,
+
+  /// Never allow descendant [ScrollView]s to automatically inherit this
+  /// controller unless they explicitly set `primary: true`.
+  never,
+}
 
 /// Associates a [ScrollController] with a subtree.
 ///
@@ -63,6 +82,7 @@ class PrimaryScrollController extends InheritedWidget {
     super.key,
     required ScrollController this.controller,
     this.automaticallyInheritForPlatforms = _kMobilePlatforms,
+    this.inheritanceBehavior,
     this.scrollDirection = Axis.vertical,
     required super.child,
   });
@@ -70,6 +90,7 @@ class PrimaryScrollController extends InheritedWidget {
   /// Creates a subtree without an associated [ScrollController].
   const PrimaryScrollController.none({super.key, required super.child})
     : automaticallyInheritForPlatforms = const <TargetPlatform>{},
+      inheritanceBehavior = PrimaryScrollControllerInheritanceBehavior.never,
       scrollDirection = null,
       controller = null;
 
@@ -110,8 +131,19 @@ class PrimaryScrollController extends InheritedWidget {
   /// controller. Defaults to [TargetPlatformVariant.mobile].
   final Set<TargetPlatform> automaticallyInheritForPlatforms;
 
+  /// Configures how descendant [ScrollView]s automatically inherit this
+  /// controller, decoupled from [TargetPlatform].
+  ///
+  /// When non-null, this takes precedence over
+  /// [automaticallyInheritForPlatforms].
+  ///
+  /// When null, if [automaticallyInheritForPlatforms] was explicitly specified,
+  /// it is honored as-is; otherwise, inheritance defaults to
+  /// [PrimaryScrollControllerInheritanceBehavior.automatic].
+  final PrimaryScrollControllerInheritanceBehavior? inheritanceBehavior;
+
   /// Returns true if this PrimaryScrollController is configured to be
-  /// automatically inherited for the current [TargetPlatform] and the given
+  /// automatically inherited for the current platform/device kind and the given
   /// [Axis].
   ///
   /// This method is typically not called directly. [ScrollView] will call this
@@ -125,15 +157,28 @@ class PrimaryScrollController extends InheritedWidget {
   static bool shouldInherit(BuildContext context, Axis scrollDirection) {
     final PrimaryScrollController? result = context
         .findAncestorWidgetOfExactType<PrimaryScrollController>();
-    if (result == null) {
+    if (result == null || result.scrollDirection != scrollDirection) {
       return false;
     }
 
-    final TargetPlatform platform = ScrollConfiguration.of(context).getPlatform(context);
-    if (result.automaticallyInheritForPlatforms.contains(platform)) {
-      return result.scrollDirection == scrollDirection;
+    switch (result.inheritanceBehavior) {
+      case PrimaryScrollControllerInheritanceBehavior.always:
+        return true;
+      case PrimaryScrollControllerInheritanceBehavior.never:
+        return false;
+      case PrimaryScrollControllerInheritanceBehavior.automatic:
+        return (MediaQuery.maybeFormFactorOf(context) ?? defaultFormFactor) == FormFactor.mobile;
+      case null:
+        if (!identical(result.automaticallyInheritForPlatforms, _kMobilePlatforms)) {
+          final TargetPlatform platform = ScrollConfiguration.of(context).getPlatform(context);
+          return result.automaticallyInheritForPlatforms.contains(platform);
+        }
+        final TargetPlatform scrollPlatform = ScrollConfiguration.of(context).getPlatform(context);
+        if (scrollPlatform != defaultTargetPlatform) {
+          return _kMobilePlatforms.contains(scrollPlatform);
+        }
+        return (MediaQuery.maybeFormFactorOf(context) ?? defaultFormFactor) == FormFactor.mobile;
     }
-    return false;
   }
 
   /// Returns the [ScrollController] most closely associated with the given

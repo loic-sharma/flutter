@@ -1696,11 +1696,8 @@ class FocusManager with DiagnosticableTreeMixin, ChangeNotifier {
   /// https://github.com/flutter/flutter/pull/142930#issuecomment-1981750069
   bool get _respondToLifecycleChange =>
       kIsWeb ||
-      switch (defaultTargetPlatform) {
-        TargetPlatform.android || TargetPlatform.iOS => false,
-        TargetPlatform.fuchsia || TargetPlatform.linux => true,
-        TargetPlatform.windows || TargetPlatform.macOS => true,
-      };
+      (defaultRuntimePlatform != RuntimePlatform.android &&
+          defaultRuntimePlatform != RuntimePlatform.iOS);
 
   /// Registers global input event handlers that are needed to manage focus.
   ///
@@ -2461,25 +2458,19 @@ class _HighlightModeManager {
   }
 
   static FocusHighlightMode get _defaultModeForPlatform {
-    // Assume that if we're on one of the mobile platforms, and there's no mouse
+    // Assume that if we're on a non-desktop device, and there's no mouse
     // connected, that the initial interaction will be touch-based, and that
-    // it's traditional mouse and keyboard on all other platforms.
+    // it's traditional mouse and keyboard on desktop devices.
     //
     // This only affects the initial value: the ongoing value is updated to a
     // known correct value as soon as any pointer/keyboard events are received.
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.iOS:
-        if (WidgetsBinding.instance.mouseTracker.mouseIsConnected) {
-          return FocusHighlightMode.traditional;
-        }
-        return FocusHighlightMode.touch;
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
-        return FocusHighlightMode.traditional;
+    if (defaultFormFactor == FormFactor.desktop) {
+      return FocusHighlightMode.traditional;
     }
+    if (WidgetsBinding.instance.mouseTracker.mouseIsConnected) {
+      return FocusHighlightMode.traditional;
+    }
+    return FocusHighlightMode.touch;
   }
 }
 

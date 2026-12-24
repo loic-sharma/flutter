@@ -36,6 +36,7 @@ class FakeAccessibilityFeatures implements AccessibilityFeatures {
     this.autoPlayAnimatedImages = false,
     this.autoPlayVideos = false,
     this.deterministicCursor = false,
+    this.supportsModalBarrierDismissal = false,
   });
 
   /// An instance of [AccessibilityFeatures] where all the features are enabled.
@@ -51,6 +52,7 @@ class FakeAccessibilityFeatures implements AccessibilityFeatures {
     autoPlayAnimatedImages: true,
     autoPlayVideos: true,
     deterministicCursor: true,
+    supportsModalBarrierDismissal: true,
   );
 
   @override
@@ -87,6 +89,9 @@ class FakeAccessibilityFeatures implements AccessibilityFeatures {
   final bool deterministicCursor;
 
   @override
+  final bool supportsModalBarrierDismissal;
+
+  @override
   bool operator ==(Object other) {
     if (other.runtimeType != runtimeType) {
       return false;
@@ -102,7 +107,8 @@ class FakeAccessibilityFeatures implements AccessibilityFeatures {
         other.supportsAnnounce == supportsAnnounce &&
         other.autoPlayAnimatedImages == autoPlayAnimatedImages &&
         other.autoPlayVideos == autoPlayVideos &&
-        other.deterministicCursor == deterministicCursor;
+        other.deterministicCursor == deterministicCursor &&
+        other.supportsModalBarrierDismissal == supportsModalBarrierDismissal;
   }
 
   @override
@@ -119,6 +125,7 @@ class FakeAccessibilityFeatures implements AccessibilityFeatures {
       autoPlayAnimatedImages,
       autoPlayVideos,
       deterministicCursor,
+      supportsModalBarrierDismissal,
     );
   }
 
@@ -132,6 +139,62 @@ class FakeAccessibilityFeatures implements AccessibilityFeatures {
   dynamic noSuchMethod(Invocation invocation) {
     return null;
   }
+}
+
+@immutable
+class _PlatformAccessibilityFeatures implements AccessibilityFeatures {
+  const _PlatformAccessibilityFeatures(this._base, {required this.supportsModalBarrierDismissal});
+
+  final AccessibilityFeatures _base;
+
+  @override
+  bool get accessibleNavigation => _base.accessibleNavigation;
+
+  @override
+  bool get invertColors => _base.invertColors;
+
+  @override
+  bool get disableAnimations => _base.disableAnimations;
+
+  @override
+  bool get boldText => _base.boldText;
+
+  @override
+  bool get reduceMotion => _base.reduceMotion;
+
+  @override
+  bool get highContrast => _base.highContrast;
+
+  @override
+  bool get onOffSwitchLabels => _base.onOffSwitchLabels;
+
+  @override
+  bool get supportsAnnounce => _base.supportsAnnounce;
+
+  @override
+  bool get autoPlayAnimatedImages => _base.autoPlayAnimatedImages;
+
+  @override
+  bool get autoPlayVideos => _base.autoPlayVideos;
+
+  @override
+  bool get deterministicCursor => _base.deterministicCursor;
+
+  @override
+  final bool supportsModalBarrierDismissal;
+
+  @override
+  bool operator ==(Object other) {
+    if (other.runtimeType != runtimeType) {
+      return false;
+    }
+    return other is _PlatformAccessibilityFeatures &&
+        other._base == _base &&
+        other.supportsModalBarrierDismissal == supportsModalBarrierDismissal;
+  }
+
+  @override
+  int get hashCode => Object.hash(_base, supportsModalBarrierDismissal);
 }
 
 /// Used to fake insets and padding for [TestFlutterView]s.
@@ -484,38 +547,94 @@ class TestPlatformDispatcher implements PlatformDispatcher {
     _platformDispatcher.onTextScaleFactorChanged = callback;
   }
 
+  PlatformCapabilities get _defaultCapabilities {
+    final PlatformCapabilities base = _platformDispatcher.capabilities;
+    final RuntimePlatform runtimePlatform = defaultRuntimePlatform;
+    return PlatformCapabilities(
+      nativeSpellCheckServiceDefined: base.nativeSpellCheckServiceDefined,
+      supportsShowingSystemContextMenu: base.supportsShowingSystemContextMenu,
+      supportsStylusHandwriting:
+          runtimePlatform == RuntimePlatform.iOS ||
+          runtimePlatform == RuntimePlatform.android ||
+          base.supportsStylusHandwriting,
+      supportsShare:
+          runtimePlatform == RuntimePlatform.android ||
+          runtimePlatform == RuntimePlatform.iOS ||
+          base.supportsShare,
+      supportsLookUp: runtimePlatform == RuntimePlatform.iOS || base.supportsLookUp,
+      supportsSearchWeb: runtimePlatform == RuntimePlatform.iOS || base.supportsSearchWeb,
+    );
+  }
+
+  /// The host platform and embedder capabilities for this test.
+  ///
+  /// Defaults to platform-appropriate values for built-in platforms and defers
+  /// to the wrapped [PlatformDispatcher.capabilities] for out-of-tree
+  /// platforms. Use [PlatformCapabilities.copyWith] when overriding individual
+  /// capabilities to preserve defaults for other fields.
   @override
-  bool get nativeSpellCheckServiceDefined =>
-      _nativeSpellCheckServiceDefinedTestValue ??
-      _platformDispatcher.nativeSpellCheckServiceDefined;
+  PlatformCapabilities get capabilities {
+    final PlatformCapabilities base = _capabilitiesTestValue ?? _defaultCapabilities;
+    if (_nativeSpellCheckServiceDefinedTestValue == null &&
+        _supportsShowingSystemContextMenu == null) {
+      return base;
+    }
+    return base.copyWith(
+      nativeSpellCheckServiceDefined: _nativeSpellCheckServiceDefinedTestValue,
+      supportsShowingSystemContextMenu: _supportsShowingSystemContextMenu,
+    );
+  }
+
+  PlatformCapabilities? _capabilitiesTestValue;
+
+  /// Overrides [capabilities] for tests and notifies
+  /// [onPlatformConfigurationChanged].
+  set capabilities(PlatformCapabilities value) {
+    _capabilitiesTestValue = value;
+    onPlatformConfigurationChanged?.call();
+  }
+
+  /// Resets [capabilities] to its default value and notifies
+  /// [onPlatformConfigurationChanged].
+  void resetCapabilities() {
+    _capabilitiesTestValue = null;
+    onPlatformConfigurationChanged?.call();
+  }
+
+  @override
+  bool get nativeSpellCheckServiceDefined => capabilities.nativeSpellCheckServiceDefined;
   bool? _nativeSpellCheckServiceDefinedTestValue;
   // ignore: avoid_setters_without_getters
   set nativeSpellCheckServiceDefinedTestValue(bool nativeSpellCheckServiceDefinedTestValue) {
     _nativeSpellCheckServiceDefinedTestValue = nativeSpellCheckServiceDefinedTestValue;
+    onPlatformConfigurationChanged?.call();
   }
 
   /// Deletes existing value that determines whether or not a native spell check
   /// service is defined and returns to the real value.
   void clearNativeSpellCheckServiceDefined() {
     _nativeSpellCheckServiceDefinedTestValue = null;
+    onPlatformConfigurationChanged?.call();
   }
 
   @override
-  bool get supportsShowingSystemContextMenu =>
-      _supportsShowingSystemContextMenu ?? _platformDispatcher.supportsShowingSystemContextMenu;
+  bool get supportsShowingSystemContextMenu => capabilities.supportsShowingSystemContextMenu;
   bool? _supportsShowingSystemContextMenu;
   set supportsShowingSystemContextMenu(bool value) {
     _supportsShowingSystemContextMenu = value;
+    onPlatformConfigurationChanged?.call();
   }
 
   /// Resets [supportsShowingSystemContextMenu] to the default value.
   void resetSupportsShowingSystemContextMenu() {
     _supportsShowingSystemContextMenu = null;
+    onPlatformConfigurationChanged?.call();
   }
 
   @override
   bool get brieflyShowPassword =>
-      _brieflyShowPasswordTestValue ?? _platformDispatcher.brieflyShowPassword;
+      _brieflyShowPasswordTestValue ??
+      (defaultFormFactor != FormFactor.desktop && _platformDispatcher.brieflyShowPassword);
   bool? _brieflyShowPasswordTestValue;
 
   /// Hides the real [brieflyShowPassword] and reports the given
@@ -840,8 +959,22 @@ class TestPlatformDispatcher implements PlatformDispatcher {
   }
 
   @override
-  AccessibilityFeatures get accessibilityFeatures =>
-      _accessibilityFeaturesTestValue ?? _platformDispatcher.accessibilityFeatures;
+  AccessibilityFeatures get accessibilityFeatures {
+    if (_accessibilityFeaturesTestValue != null) {
+      return _accessibilityFeaturesTestValue!;
+    }
+    final RuntimePlatform runtimePlatform = defaultRuntimePlatform;
+    if (runtimePlatform == RuntimePlatform.fuchsia ||
+        runtimePlatform == RuntimePlatform.linux ||
+        runtimePlatform == RuntimePlatform.windows) {
+      return _PlatformAccessibilityFeatures(
+        _platformDispatcher.accessibilityFeatures,
+        supportsModalBarrierDismissal: false,
+      );
+    }
+    return _platformDispatcher.accessibilityFeatures;
+  }
+
   AccessibilityFeatures? _accessibilityFeaturesTestValue;
 
   /// Hides the real accessibility features and reports the given
@@ -905,6 +1038,7 @@ class TestPlatformDispatcher implements PlatformDispatcher {
     clearParagraphSpacingOverrideTestValue();
     resetBrieflyShowPassword();
     resetSupportsShowingSystemContextMenu();
+    resetCapabilities();
     resetInitialLifecycleState();
     resetSystemFontFamily();
   }

@@ -57,6 +57,7 @@ import 'size_changed_layout_notifier.dart';
 import 'spell_check.dart';
 import 'tap_region.dart';
 import 'text.dart';
+import 'text_editing_configuration.dart';
 import 'text_editing_intents.dart';
 import 'text_selection.dart';
 import 'text_selection_toolbar_anchors.dart';
@@ -958,6 +959,7 @@ class EditableText extends StatefulWidget {
        ),
        assert(!obscureText || maxLines == 1, 'Obscured fields cannot be multiline.'),
        enableInteractiveSelection = enableInteractiveSelection ?? (!readOnly || !obscureText),
+       _hasExplicitSelectAllOnFocus = selectAllOnFocus != null,
        selectAllOnFocus = selectAllOnFocus ?? _defaultSelectAllOnFocus,
        toolbarOptions = selectionControls is TextSelectionHandleControls && toolbarOptions == null
            ? ToolbarOptions.empty
@@ -994,6 +996,8 @@ class EditableText extends StatefulWidget {
              ]
            : inputFormatters,
        showCursor = showCursor ?? !readOnly,
+       _hasExplicitSelectionHeightStyle = selectionHeightStyle != null,
+       _hasExplicitSelectionWidthStyle = selectionWidthStyle != null,
        selectionHeightStyle = selectionHeightStyle ?? defaultSelectionHeightStyle,
        selectionWidthStyle = selectionWidthStyle ?? defaultSelectionWidthStyle;
 
@@ -1735,11 +1739,13 @@ class EditableText extends StatefulWidget {
   ///
   /// See [ui.BoxHeightStyle] for details on available styles.
   final ui.BoxHeightStyle selectionHeightStyle;
+  final bool _hasExplicitSelectionHeightStyle;
 
   /// Controls how wide the selection highlight boxes are computed to be.
   ///
   /// See [ui.BoxWidthStyle] for details on available styles.
   final ui.BoxWidthStyle selectionWidthStyle;
+  final bool _hasExplicitSelectionWidthStyle;
 
   /// The appearance of the keyboard.
   ///
@@ -1865,6 +1871,7 @@ class EditableText extends StatefulWidget {
   /// Defaults to true on web and desktop platforms, and false on mobile platforms.
   /// {@endtemplate}
   final bool selectAllOnFocus;
+  final bool _hasExplicitSelectAllOnFocus;
 
   /// {@template flutter.widgets.editableText.autofillHints}
   /// A list of strings that helps the autofill service identify the type of this
@@ -2164,19 +2171,7 @@ class EditableText extends StatefulWidget {
   bool get _userSelectionEnabled => enableInteractiveSelection && (!readOnly || !obscureText);
 
   /// The default value for [selectAllOnFocus].
-  static bool get _defaultSelectAllOnFocus {
-    if (kIsWeb) {
-      return true;
-    }
-    return switch (defaultTargetPlatform) {
-      TargetPlatform.android => false,
-      TargetPlatform.iOS => false,
-      TargetPlatform.fuchsia => false,
-      TargetPlatform.linux => true,
-      TargetPlatform.macOS => true,
-      TargetPlatform.windows => true,
-    };
-  }
+  static bool get _defaultSelectAllOnFocus => kIsWeb || defaultFormFactor == FormFactor.desktop;
 
   /// Returns the [ContextMenuButtonItem]s representing the buttons in this
   /// platform's default selection menu for an editable field.
@@ -2205,6 +2200,7 @@ class EditableText extends StatefulWidget {
     required VoidCallback? onSearchWeb,
     required VoidCallback? onShare,
     required VoidCallback? onLiveTextInput,
+    bool? showShareBeforeSelectAll,
   }) {
     final resultButtonItem = <ContextMenuButtonItem>[];
 
@@ -2215,7 +2211,8 @@ class EditableText extends StatefulWidget {
       // shown.
 
       // On Android, the share button is before the select all button.
-      final showShareBeforeSelectAll = defaultTargetPlatform == TargetPlatform.android;
+      final bool effectiveShowShareBeforeSelectAll =
+          showShareBeforeSelectAll ?? (defaultRuntimePlatform == RuntimePlatform.android);
 
       resultButtonItem.addAll(<ContextMenuButtonItem>[
         if (onCut != null) ContextMenuButtonItem(onPressed: onCut, kind: ContextMenuButtonKind.cut),
@@ -2223,7 +2220,7 @@ class EditableText extends StatefulWidget {
           ContextMenuButtonItem(onPressed: onCopy, kind: ContextMenuButtonKind.copy),
         if (onPaste != null)
           ContextMenuButtonItem(onPressed: onPaste, kind: ContextMenuButtonKind.paste),
-        if (onShare != null && showShareBeforeSelectAll)
+        if (onShare != null && effectiveShowShareBeforeSelectAll)
           ContextMenuButtonItem(onPressed: onShare, kind: ContextMenuButtonKind.share),
         if (onSelectAll != null)
           ContextMenuButtonItem(onPressed: onSelectAll, kind: ContextMenuButtonKind.selectAll),
@@ -2231,7 +2228,7 @@ class EditableText extends StatefulWidget {
           ContextMenuButtonItem(onPressed: onLookUp, kind: ContextMenuButtonKind.lookUp),
         if (onSearchWeb != null)
           ContextMenuButtonItem(onPressed: onSearchWeb, kind: ContextMenuButtonKind.searchWeb),
-        if (onShare != null && !showShareBeforeSelectAll)
+        if (onShare != null && !effectiveShowShareBeforeSelectAll)
           ContextMenuButtonItem(onPressed: onShare, kind: ContextMenuButtonKind.share),
       ]);
     }
@@ -2255,27 +2252,20 @@ class EditableText extends StatefulWidget {
       return true;
     }
 
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-        // username, password and newPassword are password related hint.
-        // newUsername is not supported on iOS.
-        final bool passwordRelatedHint = autofillHints.any(
-          (String hint) =>
-              hint == AutofillHints.username ||
-              hint == AutofillHints.password ||
-              hint == AutofillHints.newPassword,
-        );
-        if (passwordRelatedHint) {
-          // https://github.com/flutter/flutter/issues/134723
-          // Set autocorrect to false to prevent password bar from flashing.
-          return false;
-        }
-      case TargetPlatform.macOS:
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        break;
+    if (defaultRuntimePlatform == RuntimePlatform.iOS) {
+      // username, password and newPassword are password related hint.
+      // newUsername is not supported on iOS.
+      final bool passwordRelatedHint = autofillHints.any(
+        (String hint) =>
+            hint == AutofillHints.username ||
+            hint == AutofillHints.password ||
+            hint == AutofillHints.newPassword,
+      );
+      if (passwordRelatedHint) {
+        // https://github.com/flutter/flutter/issues/134723
+        // Set autocorrect to false to prevent password bar from flashing.
+        return false;
+      }
     }
 
     return true;
@@ -2300,51 +2290,42 @@ class EditableText extends StatefulWidget {
     // The entries with "autofill not working" comments are the iOS text content
     // types that should work with the specified keyboard type but won't trigger
     // (even within a native app). Tested on iOS 13.5.
-    if (!kIsWeb) {
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.iOS:
-        case TargetPlatform.macOS:
-          const iOSKeyboardType = <String, TextInputType>{
-            AutofillHints.addressCity: TextInputType.name,
-            AutofillHints.addressCityAndState: TextInputType.name, // Autofill not working.
-            AutofillHints.addressState: TextInputType.name,
-            AutofillHints.countryName: TextInputType.name,
-            AutofillHints.creditCardNumber: TextInputType.number, // Couldn't test.
-            AutofillHints.email: TextInputType.emailAddress,
-            AutofillHints.emailOTPCode: TextInputType.text,
-            AutofillHints.familyName: TextInputType.name,
-            AutofillHints.fullStreetAddress: TextInputType.name,
-            AutofillHints.givenName: TextInputType.name,
-            AutofillHints.jobTitle: TextInputType.name, // Autofill not working.
-            AutofillHints.location: TextInputType.name, // Autofill not working.
-            AutofillHints.middleName: TextInputType.name, // Autofill not working.
-            AutofillHints.name: TextInputType.name,
-            AutofillHints.namePrefix: TextInputType.name, // Autofill not working.
-            AutofillHints.nameSuffix: TextInputType.name, // Autofill not working.
-            AutofillHints.newPassword: TextInputType.text,
-            AutofillHints.newUsername: TextInputType.text,
-            AutofillHints.nickname: TextInputType.name, // Autofill not working.
-            AutofillHints.oneTimeCode: TextInputType.number,
-            AutofillHints.organizationName: TextInputType.text, // Autofill not working.
-            AutofillHints.password: TextInputType.text,
-            AutofillHints.postalCode: TextInputType.name,
-            AutofillHints.streetAddressLine1: TextInputType.name,
-            AutofillHints.streetAddressLine2: TextInputType.name, // Autofill not working.
-            AutofillHints.sublocality: TextInputType.name, // Autofill not working.
-            AutofillHints.telephoneNumber: TextInputType.name,
-            AutofillHints.url: TextInputType.url, // Autofill not working.
-            AutofillHints.username: TextInputType.text,
-          };
+    if (!kIsWeb && defaultRuntimePlatform.isDarwin) {
+      const iOSKeyboardType = <String, TextInputType>{
+        AutofillHints.addressCity: TextInputType.name,
+        AutofillHints.addressCityAndState: TextInputType.name, // Autofill not working.
+        AutofillHints.addressState: TextInputType.name,
+        AutofillHints.countryName: TextInputType.name,
+        AutofillHints.creditCardNumber: TextInputType.number, // Couldn't test.
+        AutofillHints.email: TextInputType.emailAddress,
+        AutofillHints.emailOTPCode: TextInputType.text,
+        AutofillHints.familyName: TextInputType.name,
+        AutofillHints.fullStreetAddress: TextInputType.name,
+        AutofillHints.givenName: TextInputType.name,
+        AutofillHints.jobTitle: TextInputType.name, // Autofill not working.
+        AutofillHints.location: TextInputType.name, // Autofill not working.
+        AutofillHints.middleName: TextInputType.name, // Autofill not working.
+        AutofillHints.name: TextInputType.name,
+        AutofillHints.namePrefix: TextInputType.name, // Autofill not working.
+        AutofillHints.nameSuffix: TextInputType.name, // Autofill not working.
+        AutofillHints.newPassword: TextInputType.text,
+        AutofillHints.newUsername: TextInputType.text,
+        AutofillHints.nickname: TextInputType.name, // Autofill not working.
+        AutofillHints.oneTimeCode: TextInputType.number,
+        AutofillHints.organizationName: TextInputType.text, // Autofill not working.
+        AutofillHints.password: TextInputType.text,
+        AutofillHints.postalCode: TextInputType.name,
+        AutofillHints.streetAddressLine1: TextInputType.name,
+        AutofillHints.streetAddressLine2: TextInputType.name, // Autofill not working.
+        AutofillHints.sublocality: TextInputType.name, // Autofill not working.
+        AutofillHints.telephoneNumber: TextInputType.name,
+        AutofillHints.url: TextInputType.url, // Autofill not working.
+        AutofillHints.username: TextInputType.text,
+      };
 
-          final TextInputType? keyboardType = iOSKeyboardType[effectiveHint];
-          if (keyboardType != null) {
-            return keyboardType;
-          }
-        case TargetPlatform.android:
-        case TargetPlatform.fuchsia:
-        case TargetPlatform.linux:
-        case TargetPlatform.windows:
-          break;
+      final TextInputType? keyboardType = iOSKeyboardType[effectiveHint];
+      if (keyboardType != null) {
+        return keyboardType;
       }
     }
 
@@ -2665,7 +2646,10 @@ class EditableTextState extends State<EditableText>
   /// - cmd/ctrl+a to select all.
   /// - Changing the selection using a physical keyboard.
   bool get _shouldCreateInputConnection =>
-      kIsWeb || defaultTargetPlatform == TargetPlatform.macOS || !widget.readOnly;
+      kIsWeb || defaultRuntimePlatform == RuntimePlatform.macOS || !widget.readOnly;
+
+  TextEditingBehavior get _textEditingBehavior =>
+      TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
 
   // The time it takes for the floating cursor to snap to the text aligned
   // cursor position after the user has finished placing it.
@@ -2734,24 +2718,26 @@ class EditableTextState extends State<EditableText>
       return false;
     }
 
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.macOS:
+    switch (_textEditingBehavior.getSelectAllToolbarPolicy(context)) {
+      case TextToolbarSelectAllPolicy.never:
         return false;
-      case TargetPlatform.iOS:
+      case TextToolbarSelectAllPolicy.whenCollapsed:
         return textEditingValue.text.isNotEmpty && textEditingValue.selection.isCollapsed;
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
+      case TextToolbarSelectAllPolicy.whenNotFullySelected:
         return textEditingValue.text.isNotEmpty &&
             !(textEditingValue.selection.start == 0 &&
                 textEditingValue.selection.end == textEditingValue.text.length);
     }
   }
 
+  ui.PlatformDispatcher? _platformDispatcher;
+
+  ui.PlatformCapabilities get _platformCapabilities =>
+      (_platformDispatcher ?? WidgetsBinding.instance.platformDispatcher).capabilities;
+
   @override
   bool get lookUpEnabled {
-    if (defaultTargetPlatform != TargetPlatform.iOS) {
+    if (!_platformCapabilities.supportsLookUp) {
       return false;
     }
     return !widget.obscureText &&
@@ -2761,7 +2747,7 @@ class EditableTextState extends State<EditableText>
 
   @override
   bool get searchWebEnabled {
-    if (defaultTargetPlatform != TargetPlatform.iOS) {
+    if (!_platformCapabilities.supportsSearchWeb) {
       return false;
     }
 
@@ -2772,18 +2758,12 @@ class EditableTextState extends State<EditableText>
 
   @override
   bool get shareEnabled {
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.iOS:
-        return !widget.obscureText &&
-            !textEditingValue.selection.isCollapsed &&
-            textEditingValue.selection.textInside(textEditingValue.text).trim() != '';
-      case TargetPlatform.macOS:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        return false;
+    if (!_platformCapabilities.supportsShare) {
+      return false;
     }
+    return !widget.obscureText &&
+        !textEditingValue.selection.isCollapsed &&
+        textEditingValue.selection.textInside(textEditingValue.text).trim() != '';
   }
 
   @override
@@ -2828,22 +2808,16 @@ class EditableTextState extends State<EditableText>
       bringIntoView(textEditingValue.selection.extent);
       hideToolbar(false);
 
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.iOS:
-        case TargetPlatform.macOS:
-        case TargetPlatform.linux:
-        case TargetPlatform.windows:
-          break;
-        case TargetPlatform.android:
-        case TargetPlatform.fuchsia:
-          // Collapse the selection and hide the toolbar and handles.
-          userUpdateTextEditingValue(
-            TextEditingValue(
-              text: textEditingValue.text,
-              selection: TextSelection.collapsed(offset: textEditingValue.selection.end),
-            ),
-            SelectionChangedCause.toolbar,
-          );
+      if (_textEditingBehavior.getPostCopyBehavior(context) ==
+          TextToolbarPostCopyBehavior.collapseSelection) {
+        // Collapse the selection and hide the toolbar and handles.
+        userUpdateTextEditingValue(
+          TextEditingValue(
+            text: textEditingValue.text,
+            selection: TextSelection.collapsed(offset: textEditingValue.selection.end),
+          ),
+          SelectionChangedCause.toolbar,
+        );
       }
     }
     clipboardStatus.update();
@@ -2963,25 +2937,18 @@ class EditableTextState extends State<EditableText>
     );
 
     if (cause == SelectionChangedCause.toolbar) {
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.android:
-        case TargetPlatform.iOS:
-        case TargetPlatform.fuchsia:
+      final TextToolbarPostSelectAllBehavior postSelectAll = _textEditingBehavior
+          .getPostSelectAllBehavior(context);
+      switch (postSelectAll) {
+        case TextToolbarPostSelectAllBehavior.keepToolbar:
           break;
-        case TargetPlatform.macOS:
-        case TargetPlatform.linux:
-        case TargetPlatform.windows:
-          hideToolbar();
-      }
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.android:
-        case TargetPlatform.fuchsia:
-        case TargetPlatform.linux:
-        case TargetPlatform.windows:
+        case TextToolbarPostSelectAllBehavior.keepToolbarAndBringIntoView:
           bringIntoView(textEditingValue.selection.extent);
-        case TargetPlatform.macOS:
-        case TargetPlatform.iOS:
-          break;
+        case TextToolbarPostSelectAllBehavior.hideToolbar:
+          hideToolbar();
+        case TextToolbarPostSelectAllBehavior.hideToolbarAndBringIntoView:
+          hideToolbar();
+          bringIntoView(textEditingValue.selection.extent);
       }
     }
   }
@@ -3122,7 +3089,7 @@ class EditableTextState extends State<EditableText>
         configuration == const SpellCheckConfiguration.disabled();
     final bool spellCheckServiceIsConfigured =
         spellCheckService != null ||
-        WidgetsBinding.instance.platformDispatcher.nativeSpellCheckServiceDefined;
+        WidgetsBinding.instance.platformDispatcher.capabilities.nativeSpellCheckServiceDefined;
     if (spellCheckAutomaticallyDisabled || !spellCheckServiceIsConfigured) {
       // Only enable spell check if a non-disabled configuration is provided
       // for non-password input and, if that configuration does not specify a
@@ -3314,6 +3281,7 @@ class EditableTextState extends State<EditableText>
             onLiveTextInput: liveTextInputEnabled
                 ? () => _startLiveTextInput(SelectionChangedCause.toolbar)
                 : null,
+            showShareBeforeSelectAll: _textEditingBehavior.showShareBeforeSelectAll(context),
           )
       ..addAll(_textProcessingActionButtonItems);
   }
@@ -3434,6 +3402,8 @@ class EditableTextState extends State<EditableText>
       }
     }
 
+    _platformDispatcher = View.maybeOf(context)?.platformDispatcher;
+
     // Check for changes in viewId.
     if (_hasInputConnection) {
       final int newViewId = View.of(context).viewId;
@@ -3450,8 +3420,9 @@ class EditableTextState extends State<EditableText>
       }, debugLabel: 'EditableText.updateStyle');
     }
 
-    if (defaultTargetPlatform != TargetPlatform.iOS &&
-        defaultTargetPlatform != TargetPlatform.android) {
+    final TextOrientationChangeBehavior orientationBehavior = TextEditingConfiguration.of(context)
+        .getOrientationChangeBehavior(context);
+    if (orientationBehavior == TextOrientationChangeBehavior.none) {
       return;
     }
 
@@ -3463,12 +3434,7 @@ class EditableTextState extends State<EditableText>
     }
     if (orientation != _lastOrientation) {
       _lastOrientation = orientation;
-      if (defaultTargetPlatform == TargetPlatform.iOS) {
-        hideToolbar(false);
-      }
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        hideToolbar();
-      }
+      hideToolbar(orientationBehavior == TextOrientationChangeBehavior.hideToolbar);
     }
 
     if (_listeningToScrollNotificationObserver) {
@@ -4327,13 +4293,7 @@ class EditableTextState extends State<EditableText>
     }
   }
 
-  final bool _platformSupportsFadeOnScroll = switch (defaultTargetPlatform) {
-    TargetPlatform.android || TargetPlatform.iOS => true,
-    TargetPlatform.fuchsia ||
-    TargetPlatform.linux ||
-    TargetPlatform.macOS ||
-    TargetPlatform.windows => false,
-  };
+  bool get _platformSupportsFadeOnScroll => _textEditingBehavior.fadeToolbarOnScroll(context);
 
   bool _isInternalScrollableNotification(BuildContext? notificationContext) {
     final ScrollableState? scrollableState = notificationContext
@@ -4846,16 +4806,15 @@ class EditableTextState extends State<EditableText>
     TextSelection newSelection,
     SelectionChangedCause? cause,
   ) {
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
+    switch (_textEditingBehavior.getTapSelectionBehavior(context)) {
+      case TextSelectionTapBehavior.darwinTouch:
+      case TextSelectionTapBehavior.darwinDesktop:
         if (cause == SelectionChangedCause.longPress || cause == SelectionChangedCause.drag) {
           bringIntoView(newSelection.extent);
         }
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.android:
+      case TextSelectionTapBehavior.desktop:
+      case TextSelectionTapBehavior.fuchsia:
+      case TextSelectionTapBehavior.android:
         if (cause == SelectionChangedCause.drag) {
           if (oldSelection.baseOffset != newSelection.baseOffset) {
             bringIntoView(newSelection.base);
@@ -5025,8 +4984,11 @@ class EditableTextState extends State<EditableText>
 
   TextSelection? _adjustedSelectionWhenFocused() {
     TextSelection? selection;
+    final bool effectiveSelectAllOnFocus = widget._hasExplicitSelectAllOnFocus
+        ? widget.selectAllOnFocus
+        : _textEditingBehavior.getSelectAllOnFocus(context);
     final bool shouldSelectAll =
-        widget.selectAllOnFocus &&
+        effectiveSelectAllOnFocus &&
         widget.selectionEnabled &&
         !_isMultiline &&
         !_nextFocusChangeIsInternal &&
@@ -5079,7 +5041,9 @@ class EditableTextState extends State<EditableText>
   _ScribbleCacheKey? _scribbleCacheKey;
 
   void _updateSelectionRects({bool force = false}) {
-    if (!_stylusHandwritingEnabled || defaultTargetPlatform != TargetPlatform.iOS) {
+    if (!_stylusHandwritingEnabled ||
+        !_platformCapabilities.supportsStylusHandwriting ||
+        !defaultRuntimePlatform.isDarwin) {
       return;
     }
 
@@ -5892,6 +5856,7 @@ class EditableTextState extends State<EditableText>
     super.build(context); // See AutomaticKeepAliveClientMixin.
 
     final TextSelectionControls? controls = widget.selectionControls;
+    final TextEditingBehavior textEditingBehavior = TextEditingConfiguration.of(context);
     final TextScaler effectiveTextScaler = switch ((widget.textScaler, widget.textScaleFactor)) {
       (final TextScaler textScaler, _) => textScaler,
       (null, final double textScaleFactor) => TextScaler.linear(textScaleFactor),
@@ -5942,21 +5907,14 @@ class EditableTextState extends State<EditableText>
                       return true;
                     }
 
-                    switch (defaultTargetPlatform) {
-                      case TargetPlatform.iOS:
-                      case TargetPlatform.macOS:
-                      case TargetPlatform.fuchsia:
-                      case TargetPlatform.linux:
-                      case TargetPlatform.windows:
-                        // Composing text is not counted in history coalescing.
-                        if (!widget.controller.value.composing.isCollapsed) {
-                          return false;
-                        }
-                      case TargetPlatform.android:
-                        // Gboard on Android puts non-CJK words in composing regions. Coalesce
-                        // composing text in order to allow the saving of partial words in that
-                        // case.
-                        break;
+                    if (defaultRuntimePlatform != RuntimePlatform.android) {
+                      // Composing text is not counted in history coalescing.
+                      // Gboard on Android puts non-CJK words in composing regions. Coalesce
+                      // composing text in order to allow the saving of partial words in that
+                      // case.
+                      if (!widget.controller.value.composing.isCollapsed) {
+                        return false;
+                      }
                     }
 
                     return oldValue.text != newValue.text ||
@@ -5967,7 +5925,7 @@ class EditableTextState extends State<EditableText>
                     // a new entry to the undo stack. This prevents the TextInputPlugin
                     // from restarting the input on every undo/redo when the composing
                     // region is changed by the framework.
-                    return defaultTargetPlatform == TargetPlatform.android
+                    return defaultRuntimePlatform == RuntimePlatform.android
                         ? value.copyWith(composing: TextRange.empty)
                         : value;
                   },
@@ -5991,7 +5949,8 @@ class EditableTextState extends State<EditableText>
                         // On iOS a single-line TextField should not scroll.
                         physics:
                             widget.scrollPhysics ??
-                            (!_isMultiline && defaultTargetPlatform == TargetPlatform.iOS
+                            (!_isMultiline &&
+                                    !textEditingBehavior.allowsSingleLineUserScroll(context)
                                 ? const _NeverUserScrollableScrollPhysics()
                                 : null),
                         dragStartBehavior: widget.dragStartBehavior,
@@ -6065,8 +6024,12 @@ class EditableTextState extends State<EditableText>
                                     cursorHeight: widget.cursorHeight,
                                     cursorRadius: widget.cursorRadius,
                                     cursorOffset: widget.cursorOffset ?? Offset.zero,
-                                    selectionHeightStyle: widget.selectionHeightStyle,
-                                    selectionWidthStyle: widget.selectionWidthStyle,
+                                    selectionHeightStyle: widget._hasExplicitSelectionHeightStyle
+                                        ? widget.selectionHeightStyle
+                                        : textEditingBehavior.getSelectionHeightStyle(context),
+                                    selectionWidthStyle: widget._hasExplicitSelectionWidthStyle
+                                        ? widget.selectionWidthStyle
+                                        : textEditingBehavior.getSelectionWidthStyle(context),
                                     paintCursorAboveText: widget.paintCursorAboveText,
                                     enableInteractiveSelection: widget._userSelectionEnabled,
                                     textSelectionDelegate: this,
@@ -6074,6 +6037,13 @@ class EditableTextState extends State<EditableText>
                                     promptRectRange: _currentPromptRectRange,
                                     promptRectColor: widget.autocorrectionTextRectColor,
                                     clipBehavior: widget.clipBehavior,
+                                    useDarwinCaretGeometry: textEditingBehavior
+                                        .useDarwinCaretGeometry(context),
+                                    whitespaceSelectionBehavior: textEditingBehavior
+                                        .getWhitespaceSelectionBehavior(
+                                          context,
+                                          readOnly: widget.readOnly,
+                                        ),
                                   ),
                                 ),
                               ),
@@ -6100,15 +6070,10 @@ class EditableTextState extends State<EditableText>
     if (widget.obscureText) {
       String text = _value.text;
       text = widget.obscuringCharacter * text.length;
-      // Reveal the latest character in an obscured field only on mobile.
-      const mobilePlatforms = <TargetPlatform>{
-        TargetPlatform.android,
-        TargetPlatform.fuchsia,
-        TargetPlatform.iOS,
-      };
+      // Reveal the latest character in an obscured field when the platform
+      // reports brieflyShowPassword.
       final bool brieflyShowPassword =
-          WidgetsBinding.instance.platformDispatcher.brieflyShowPassword &&
-          mobilePlatforms.contains(defaultTargetPlatform);
+          WidgetsBinding.instance.platformDispatcher.brieflyShowPassword;
       if (brieflyShowPassword) {
         final int? o = _obscureShowCharTicksPending > 0 ? _obscureLatestCharIndex : null;
         if (o != null && o >= 0 && o < text.length) {
@@ -6211,6 +6176,8 @@ class _Editable extends MultiChildRenderObjectWidget {
     this.promptRectRange,
     this.promptRectColor,
     required this.clipBehavior,
+    this.useDarwinCaretGeometry,
+    this.whitespaceSelectionBehavior,
   }) : selectionHeightStyle = selectionHeightStyle ?? EditableText.defaultSelectionHeightStyle,
        selectionWidthStyle = selectionWidthStyle ?? EditableText.defaultSelectionWidthStyle,
        super(children: WidgetSpan.extractFromInlineSpan(inlineSpan, textScaler));
@@ -6253,6 +6220,8 @@ class _Editable extends MultiChildRenderObjectWidget {
   final TextRange? promptRectRange;
   final Color? promptRectColor;
   final Clip clipBehavior;
+  final bool? useDarwinCaretGeometry;
+  final TextSelectionWhitespaceBehavior? whitespaceSelectionBehavior;
 
   // A default locale that the app didn't choose isn't passed to the engine, so
   // the platform's default locale is used for font fallback.
@@ -6305,6 +6274,8 @@ class _Editable extends MultiChildRenderObjectWidget {
       promptRectRange: promptRectRange,
       promptRectColor: promptRectColor,
       clipBehavior: clipBehavior,
+      useDarwinCaretGeometry: useDarwinCaretGeometry,
+      whitespaceSelectionBehavior: whitespaceSelectionBehavior,
     );
   }
 
@@ -6348,6 +6319,8 @@ class _Editable extends MultiChildRenderObjectWidget {
       ..paintCursorAboveText = paintCursorAboveText
       ..promptRectColor = promptRectColor
       ..clipBehavior = clipBehavior
+      ..useDarwinCaretGeometry = useDarwinCaretGeometry
+      ..whitespaceSelectionBehavior = whitespaceSelectionBehavior
       ..setPromptRectRange(promptRectRange);
   }
 }
@@ -6960,30 +6933,27 @@ class _EditableTextTapOutsideAction extends ContextAction<EditableTextTapOutside
 
   @override
   void invoke(EditableTextTapOutsideIntent intent, [BuildContext? context]) {
-    // The focus dropping behavior is only present on desktop platforms.
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.iOS:
-      case TargetPlatform.fuchsia:
-        // On mobile platforms, we don't unfocus on touch events unless they're
-        // in the web browser, but we do unfocus for all other kinds of events.
-        switch (intent.pointerDownEvent.kind) {
-          case ui.PointerDeviceKind.touch:
-            if (kIsWeb) {
-              intent.focusNode.unfocus();
-            }
-          case ui.PointerDeviceKind.mouse:
-          case ui.PointerDeviceKind.stylus:
-          case ui.PointerDeviceKind.invertedStylus:
-          case ui.PointerDeviceKind.unknown:
-            intent.focusNode.unfocus();
-          case ui.PointerDeviceKind.trackpad:
-            throw UnimplementedError('Unexpected pointer down event for trackpad');
+    final FormFactor formFactor =
+        context?.getInheritedWidgetOfExactType<MediaQuery>()?.data.formFactor ?? defaultFormFactor;
+    // The focus dropping behavior is always enabled on desktop devices.
+    if (formFactor == FormFactor.desktop) {
+      intent.focusNode.unfocus();
+      return;
+    }
+    // On non-desktop devices, we don't unfocus on touch events unless they're
+    // in the web browser, but we do unfocus for all other kinds of events.
+    switch (intent.pointerDownEvent.kind) {
+      case ui.PointerDeviceKind.touch:
+        if (kIsWeb) {
+          intent.focusNode.unfocus();
         }
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
+      case ui.PointerDeviceKind.mouse:
+      case ui.PointerDeviceKind.stylus:
+      case ui.PointerDeviceKind.invertedStylus:
+      case ui.PointerDeviceKind.unknown:
         intent.focusNode.unfocus();
+      case ui.PointerDeviceKind.trackpad:
+        throw UnimplementedError('Unexpected pointer down event for trackpad');
     }
   }
 }

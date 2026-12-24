@@ -1513,6 +1513,9 @@ class _CurvedTextScalingPlatformDispatcher implements ui.PlatformDispatcher {
   bool get alwaysUse24HourFormat => false;
 
   @override
+  ui.PlatformCapabilities get capabilities => const ui.PlatformCapabilities();
+
+  @override
   bool get supportsShowingSystemContextMenu => false;
 
   @override

@@ -31,6 +31,7 @@ import 'overlay.dart';
 import 'scrollable.dart';
 import 'selectable_region.dart';
 import 'tap_region.dart';
+import 'text_editing_configuration.dart';
 import 'ticker_provider.dart';
 import 'transitions.dart';
 
@@ -557,9 +558,10 @@ class TextSelectionOverlay {
       endHandleType = TextSelectionHandleType.collapsed;
     } else {
       final TextDirection textDirection = renderObject.textDirection;
-      // UIKit keeps selection handles aligned with the field direction.
-      final preferRenderObjectDirectionForSelectionHandles =
-          defaultTargetPlatform == TargetPlatform.iOS;
+      final TextEditingBehavior behavior =
+          TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
+      final bool preferRenderObjectDirectionForSelectionHandles = behavior
+          .alignSelectionHandlesWithFieldDirection(context);
       final TextDirection startHandleDirection;
       final TextDirection endHandleDirection;
       // A non-collapsed selection might return fewer than two endpoints if the
@@ -773,9 +775,10 @@ class TextSelectionOverlay {
       Offset(details.globalPosition.dx, centerOfLineGlobal),
     );
 
-    // The drag start selection is only utilized on Apple platforms.
-    if (defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.macOS) {
+    // The drag start selection is utilized when handles can cross.
+    final TextEditingBehavior behavior =
+        TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
+    if (behavior.handlesCanCross(context)) {
       _dragStartSelection ??= _selection;
     }
 
@@ -849,58 +852,54 @@ class TextSelectionOverlay {
     final TextPosition position = renderObject.getPositionForPoint(handleTargetGlobal);
 
     final TextSelection newSelection;
-    switch (defaultTargetPlatform) {
-      // On Apple platforms, dragging the base handle makes it the extent.
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-        assert(_dragStartSelection != null);
-        if (_dragStartSelection!.isCollapsed) {
-          _selectionOverlay.updateMagnifier(
-            _buildMagnifier(
-              currentTextPosition: position,
-              globalGesturePosition: details.globalPosition,
-              renderEditable: renderObject,
-            ),
-          );
-
-          final currentSelection = TextSelection.fromPosition(position);
-          _handleSelectionHandleChanged(currentSelection);
-          return;
-        }
-        // Use this instead of _dragStartSelection.isNormalized because TextRange.isNormalized
-        // always returns true for a TextSelection.
-        final bool dragStartSelectionNormalized =
-            _dragStartSelection!.extentOffset >= _dragStartSelection!.baseOffset;
-        newSelection = TextSelection(
-          baseOffset: dragStartSelectionNormalized
-              ? _dragStartSelection!.baseOffset
-              : _dragStartSelection!.extentOffset,
-          extentOffset: position.offset,
+    final TextEditingBehavior behavior =
+        TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
+    if (behavior.handlesCanCross(context)) {
+      assert(_dragStartSelection != null);
+      if (_dragStartSelection!.isCollapsed) {
+        _selectionOverlay.updateMagnifier(
+          _buildMagnifier(
+            currentTextPosition: position,
+            globalGesturePosition: details.globalPosition,
+            renderEditable: renderObject,
+          ),
         );
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        if (_selection.isCollapsed) {
-          _selectionOverlay.updateMagnifier(
-            _buildMagnifier(
-              currentTextPosition: position,
-              globalGesturePosition: details.globalPosition,
-              renderEditable: renderObject,
-            ),
-          );
 
-          final currentSelection = TextSelection.fromPosition(position);
-          _handleSelectionHandleChanged(currentSelection);
-          return;
-        }
-        newSelection = TextSelection(
-          baseOffset: _selection.baseOffset,
-          extentOffset: position.offset,
+        final currentSelection = TextSelection.fromPosition(position);
+        _handleSelectionHandleChanged(currentSelection);
+        return;
+      }
+      // Use this instead of _dragStartSelection.isNormalized because TextRange.isNormalized
+      // always returns true for a TextSelection.
+      final bool dragStartSelectionNormalized =
+          _dragStartSelection!.extentOffset >= _dragStartSelection!.baseOffset;
+      newSelection = TextSelection(
+        baseOffset: dragStartSelectionNormalized
+            ? _dragStartSelection!.baseOffset
+            : _dragStartSelection!.extentOffset,
+        extentOffset: position.offset,
+      );
+    } else {
+      if (_selection.isCollapsed) {
+        _selectionOverlay.updateMagnifier(
+          _buildMagnifier(
+            currentTextPosition: position,
+            globalGesturePosition: details.globalPosition,
+            renderEditable: renderObject,
+          ),
         );
-        if (newSelection.baseOffset >= newSelection.extentOffset) {
-          return; // Don't allow order swapping.
-        }
+
+        final currentSelection = TextSelection.fromPosition(position);
+        _handleSelectionHandleChanged(currentSelection);
+        return;
+      }
+      newSelection = TextSelection(
+        baseOffset: _selection.baseOffset,
+        extentOffset: position.offset,
+      );
+      if (newSelection.baseOffset >= newSelection.extentOffset) {
+        return; // Don't allow order swapping.
+      }
     }
 
     _handleSelectionHandleChanged(newSelection);
@@ -943,9 +942,10 @@ class TextSelectionOverlay {
       Offset(details.globalPosition.dx, centerOfLineGlobal),
     );
 
-    // The drag start selection is only utilized on Apple platforms.
-    if (defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.macOS) {
+    // The drag start selection is utilized when handles can cross.
+    final TextEditingBehavior behavior =
+        TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
+    if (behavior.handlesCanCross(context)) {
       _dragStartSelection ??= _selection;
     }
 
@@ -984,58 +984,54 @@ class TextSelectionOverlay {
     final TextPosition position = renderObject.getPositionForPoint(handleTargetGlobal);
 
     final TextSelection newSelection;
-    switch (defaultTargetPlatform) {
-      // On Apple platforms, dragging the base handle makes it the extent.
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-        assert(_dragStartSelection != null);
-        if (_dragStartSelection!.isCollapsed) {
-          _selectionOverlay.updateMagnifier(
-            _buildMagnifier(
-              currentTextPosition: position,
-              globalGesturePosition: details.globalPosition,
-              renderEditable: renderObject,
-            ),
-          );
-
-          final currentSelection = TextSelection.fromPosition(position);
-          _handleSelectionHandleChanged(currentSelection);
-          return;
-        }
-        // Use this instead of _dragStartSelection.isNormalized because TextRange.isNormalized
-        // always returns true for a TextSelection.
-        final bool dragStartSelectionNormalized =
-            _dragStartSelection!.extentOffset >= _dragStartSelection!.baseOffset;
-        newSelection = TextSelection(
-          baseOffset: dragStartSelectionNormalized
-              ? _dragStartSelection!.extentOffset
-              : _dragStartSelection!.baseOffset,
-          extentOffset: position.offset,
+    final TextEditingBehavior behavior =
+        TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
+    if (behavior.handlesCanCross(context)) {
+      assert(_dragStartSelection != null);
+      if (_dragStartSelection!.isCollapsed) {
+        _selectionOverlay.updateMagnifier(
+          _buildMagnifier(
+            currentTextPosition: position,
+            globalGesturePosition: details.globalPosition,
+            renderEditable: renderObject,
+          ),
         );
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        if (_selection.isCollapsed) {
-          _selectionOverlay.updateMagnifier(
-            _buildMagnifier(
-              currentTextPosition: position,
-              globalGesturePosition: details.globalPosition,
-              renderEditable: renderObject,
-            ),
-          );
 
-          final currentSelection = TextSelection.fromPosition(position);
-          _handleSelectionHandleChanged(currentSelection);
-          return;
-        }
-        newSelection = TextSelection(
-          baseOffset: position.offset,
-          extentOffset: _selection.extentOffset,
+        final currentSelection = TextSelection.fromPosition(position);
+        _handleSelectionHandleChanged(currentSelection);
+        return;
+      }
+      // Use this instead of _dragStartSelection.isNormalized because TextRange.isNormalized
+      // always returns true for a TextSelection.
+      final bool dragStartSelectionNormalized =
+          _dragStartSelection!.extentOffset >= _dragStartSelection!.baseOffset;
+      newSelection = TextSelection(
+        baseOffset: dragStartSelectionNormalized
+            ? _dragStartSelection!.extentOffset
+            : _dragStartSelection!.baseOffset,
+        extentOffset: position.offset,
+      );
+    } else {
+      if (_selection.isCollapsed) {
+        _selectionOverlay.updateMagnifier(
+          _buildMagnifier(
+            currentTextPosition: position,
+            globalGesturePosition: details.globalPosition,
+            renderEditable: renderObject,
+          ),
         );
-        if (newSelection.baseOffset >= newSelection.extentOffset) {
-          return; // Don't allow order swapping.
-        }
+
+        final currentSelection = TextSelection.fromPosition(position);
+        _handleSelectionHandleChanged(currentSelection);
+        return;
+      }
+      newSelection = TextSelection(
+        baseOffset: position.offset,
+        extentOffset: _selection.extentOffset,
+      );
+      if (newSelection.baseOffset >= newSelection.extentOffset) {
+        return; // Don't allow order swapping.
+      }
     }
 
     _selectionOverlay.updateMagnifier(
@@ -1274,11 +1270,17 @@ class SelectionOverlay {
   // On Apple and web platforms only one selection handle can be dragged
   // at a time, so when the end handle is being dragged on these platforms
   // the start handle cannot be dragged.
-  bool get _canDragStartHandle =>
-      !_isDraggingEndHandle ||
-      (defaultTargetPlatform != TargetPlatform.iOS &&
-          defaultTargetPlatform != TargetPlatform.macOS &&
-          !kIsWeb);
+  bool get _canDragStartHandle {
+    if (!_isDraggingEndHandle) {
+      return true;
+    }
+    if (kIsWeb) {
+      return false;
+    }
+    final TextEditingBehavior behavior =
+        TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
+    return !behavior.handlesCanCross(context);
+  }
 
   /// Whether the start handle is visible.
   ///
@@ -1395,11 +1397,17 @@ class SelectionOverlay {
   // On Apple and web platforms only one selection handle can be dragged
   // at a time, so when the start handle is being dragged on these platforms
   // the end handle cannot be dragged.
-  bool get _canDragEndHandle =>
-      !_isDraggingStartHandle ||
-      (defaultTargetPlatform != TargetPlatform.iOS &&
-          defaultTargetPlatform != TargetPlatform.macOS &&
-          !kIsWeb);
+  bool get _canDragEndHandle {
+    if (!_isDraggingStartHandle) {
+      return true;
+    }
+    if (kIsWeb) {
+      return false;
+    }
+    final TextEditingBehavior behavior =
+        TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
+    return !behavior.handlesCanCross(context);
+  }
 
   /// Whether the end handle is visible.
   ///
@@ -1490,15 +1498,10 @@ class SelectionOverlay {
     if (!listEquals(_selectionEndpoints, value)) {
       markNeedsBuild();
       if (_isDraggingEndHandle || _isDraggingStartHandle) {
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-            HapticFeedback.selectionClick();
-          case TargetPlatform.fuchsia:
-          case TargetPlatform.iOS:
-          case TargetPlatform.linux:
-          case TargetPlatform.macOS:
-          case TargetPlatform.windows:
-            break;
+        final TextEditingBehavior behavior =
+            TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior();
+        if (behavior.selectionHandleHapticFeedback(context)) {
+          HapticFeedback.selectionClick();
         }
       }
     }
@@ -2119,7 +2122,8 @@ class _SelectionHandleOverlayState extends State<_SelectionHandleOverlay>
     // other drag gestures.
     final bool eagerlyAcceptDragWhenCollapsed =
         widget.type == TextSelectionHandleType.collapsed &&
-        defaultTargetPlatform == TargetPlatform.iOS;
+        TextEditingConfiguration.of(context).getTapSelectionBehavior(context) ==
+            TextSelectionTapBehavior.darwinTouch;
 
     return CompositedTransformFollower(
       link: widget.handleLayerLink,
@@ -2246,34 +2250,24 @@ class TextSelectionGestureDetectorBuilder {
   @protected
   final TextSelectionGestureDetectorBuilderDelegate delegate;
 
-  // Shows the magnifier on supported platforms at the given offset, currently
-  // only Android and iOS.
+  TextEditingBehavior get _textEditingBehavior =>
+      TextEditingConfiguration.maybeOf(editableText.context) ?? const TextEditingBehavior();
+
+  // Shows the magnifier when supported by the current TextEditingBehavior.
   void _showMagnifierIfSupportedByPlatform(Offset positionToShow) {
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.iOS:
-        editableText.showMagnifier(positionToShow);
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
+    if (_textEditingBehavior.supportsMagnifier(editableText.context)) {
+      editableText.showMagnifier(positionToShow);
     }
   }
 
-  // Hides the magnifier on supported platforms, currently only Android and iOS.
+  // Hides the magnifier when supported by the current TextEditingBehavior.
   void _hideMagnifierIfSupportedByPlatform() {
     if (!_isEditableTextMounted) {
       return;
     }
 
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.iOS:
-        editableText.hideMagnifier();
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
+    if (_textEditingBehavior.supportsMagnifier(editableText.context)) {
+      editableText.hideMagnifier();
     }
   }
 
@@ -2501,28 +2495,31 @@ class TextSelectionGestureDetectorBuilder {
     // renderEditable.selection is invalid.
     final bool isShiftPressedValid =
         _isShiftPressed && renderEditable.selection?.baseOffset != null;
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-        if (editableText.widget.stylusHandwritingEnabled) {
-          final bool stylusEnabled = switch (kind) {
-            PointerDeviceKind.stylus ||
-            PointerDeviceKind.invertedStylus => editableText.widget.stylusHandwritingEnabled,
-            _ => false,
-          };
-          if (stylusEnabled) {
-            Scribe.isFeatureAvailable().then((bool isAvailable) {
-              if (isAvailable) {
-                renderEditable.selectPosition(cause: SelectionChangedCause.stylusHandwriting);
-                Scribe.startStylusHandwriting();
-              }
-            });
+    if (WidgetsBinding.instance.platformDispatcher.capabilities.supportsStylusHandwriting &&
+        !defaultRuntimePlatform.isDarwin &&
+        editableText.widget.stylusHandwritingEnabled) {
+      final bool stylusEnabled = switch (kind) {
+        PointerDeviceKind.stylus ||
+        PointerDeviceKind.invertedStylus => editableText.widget.stylusHandwritingEnabled,
+        _ => false,
+      };
+      if (stylusEnabled) {
+        Scribe.isFeatureAvailable().then((bool isAvailable) {
+          if (isAvailable) {
+            renderEditable.selectPosition(cause: SelectionChangedCause.stylusHandwriting);
+            Scribe.startStylusHandwriting();
           }
-        }
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.iOS:
+        });
+      }
+    }
+
+    switch (_textEditingBehavior.getTapSelectionBehavior(editableText.context)) {
+      case TextSelectionTapBehavior.android:
+      case TextSelectionTapBehavior.fuchsia:
+      case TextSelectionTapBehavior.darwinTouch:
         // On mobile platforms the selection is set on tap up.
         break;
-      case TargetPlatform.macOS:
+      case TextSelectionTapBehavior.darwinDesktop:
         editableText.hideToolbar();
         // On macOS, a shift-tapped unfocused field expands from 0, not from the
         // previous selection.
@@ -2538,8 +2535,7 @@ class TextSelectionGestureDetectorBuilder {
         // then the selection moves to the closest word edge, instead of a
         // precise position.
         renderEditable.selectPosition(cause: SelectionChangedCause.tap);
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
+      case TextSelectionTapBehavior.desktop:
         editableText.hideToolbar();
         if (isShiftPressedValid) {
           _extendSelection(details.globalPosition, SelectionChangedCause.tap);
@@ -2638,13 +2634,12 @@ class TextSelectionGestureDetectorBuilder {
     // renderEditable.selection is invalid.
     final bool isShiftPressedValid =
         _isShiftPressed && renderEditable.selection?.baseOffset != null;
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.linux:
-      case TargetPlatform.macOS:
-      case TargetPlatform.windows:
+    switch (_textEditingBehavior.getTapSelectionBehavior(editableText.context)) {
+      case TextSelectionTapBehavior.desktop:
+      case TextSelectionTapBehavior.darwinDesktop:
         break;
       // On desktop platforms the selection is set on tap down.
-      case TargetPlatform.android:
+      case TextSelectionTapBehavior.android:
         editableText.hideToolbar(false);
         if (isShiftPressedValid) {
           _extendSelection(details.globalPosition, SelectionChangedCause.tap);
@@ -2652,14 +2647,14 @@ class TextSelectionGestureDetectorBuilder {
         }
         renderEditable.selectPosition(cause: SelectionChangedCause.tap);
         editableText.showSpellCheckSuggestionsToolbar();
-      case TargetPlatform.fuchsia:
+      case TextSelectionTapBehavior.fuchsia:
         editableText.hideToolbar(false);
         if (isShiftPressedValid) {
           _extendSelection(details.globalPosition, SelectionChangedCause.tap);
           return;
         }
         renderEditable.selectPosition(cause: SelectionChangedCause.tap);
-      case TargetPlatform.iOS:
+      case TextSelectionTapBehavior.darwinTouch:
         if (isShiftPressedValid) {
           // On iOS, a shift-tapped unfocused field expands from 0, not from
           // the previous selection.
@@ -2764,44 +2759,39 @@ class TextSelectionGestureDetectorBuilder {
     if (!delegate.selectionEnabled) {
       return;
     }
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-        if (!renderEditable.hasFocus) {
-          _longPressStartedWithoutFocus = true;
-          renderEditable.selectWord(cause: SelectionChangedCause.longPress);
-        } else if (renderEditable.readOnly) {
-          renderEditable.selectWord(cause: SelectionChangedCause.longPress);
-          if (editableText.context.mounted) {
-            Feedback.forLongPress(editableText.context);
-          }
-        } else {
-          renderEditable.selectPositionAt(
-            from: details.globalPosition,
-            cause: SelectionChangedCause.longPress,
-          );
-          // Show the floating cursor.
-          final cursorPoint = RawFloatingCursorPoint(
-            state: FloatingCursorDragState.Start,
-            startLocation: (
-              renderEditable.globalToLocal(details.globalPosition),
-              TextPosition(
-                offset: editableText.textEditingValue.selection.baseOffset,
-                affinity: editableText.textEditingValue.selection.affinity,
-              ),
-            ),
-            offset: Offset.zero,
-          );
-          editableText.updateFloatingCursor(cursorPoint);
-        }
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
+    if (_textEditingBehavior.supportsFloatingCursor(editableText.context)) {
+      if (!renderEditable.hasFocus) {
+        _longPressStartedWithoutFocus = true;
+        renderEditable.selectWord(cause: SelectionChangedCause.longPress);
+      } else if (renderEditable.readOnly) {
         renderEditable.selectWord(cause: SelectionChangedCause.longPress);
         if (editableText.context.mounted) {
           Feedback.forLongPress(editableText.context);
         }
+      } else {
+        renderEditable.selectPositionAt(
+          from: details.globalPosition,
+          cause: SelectionChangedCause.longPress,
+        );
+        // Show the floating cursor.
+        final cursorPoint = RawFloatingCursorPoint(
+          state: FloatingCursorDragState.Start,
+          startLocation: (
+            renderEditable.globalToLocal(details.globalPosition),
+            TextPosition(
+              offset: editableText.textEditingValue.selection.baseOffset,
+              affinity: editableText.textEditingValue.selection.affinity,
+            ),
+          ),
+          offset: Offset.zero,
+        );
+        editableText.updateFloatingCursor(cursorPoint);
+      }
+    } else {
+      renderEditable.selectWord(cause: SelectionChangedCause.longPress);
+      if (editableText.context.mounted) {
+        Feedback.forLongPress(editableText.context);
+      }
     }
 
     _showMagnifierIfSupportedByPlatform(details.globalPosition);
@@ -2834,41 +2824,32 @@ class TextSelectionGestureDetectorBuilder {
       Axis.horizontal => Offset(_scrollPosition - _dragStartScrollOffset, 0.0),
       Axis.vertical => Offset(0.0, _scrollPosition - _dragStartScrollOffset),
     };
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-        if (_longPressStartedWithoutFocus || renderEditable.readOnly) {
-          renderEditable.selectWordsInRange(
-            from:
-                details.globalPosition -
-                details.offsetFromOrigin -
-                editableOffset -
-                scrollableOffset,
-            to: details.globalPosition,
-            cause: SelectionChangedCause.longPress,
-          );
-        } else {
-          renderEditable.selectPositionAt(
-            from: details.globalPosition,
-            cause: SelectionChangedCause.longPress,
-          );
-          // Update the floating cursor.
-          final cursorPoint = RawFloatingCursorPoint(
-            state: FloatingCursorDragState.Update,
-            offset: details.offsetFromOrigin,
-          );
-          editableText.updateFloatingCursor(cursorPoint);
-        }
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
+    if (_textEditingBehavior.supportsFloatingCursor(editableText.context)) {
+      if (_longPressStartedWithoutFocus || renderEditable.readOnly) {
         renderEditable.selectWordsInRange(
           from:
               details.globalPosition - details.offsetFromOrigin - editableOffset - scrollableOffset,
           to: details.globalPosition,
           cause: SelectionChangedCause.longPress,
         );
+      } else {
+        renderEditable.selectPositionAt(
+          from: details.globalPosition,
+          cause: SelectionChangedCause.longPress,
+        );
+        // Update the floating cursor.
+        final cursorPoint = RawFloatingCursorPoint(
+          state: FloatingCursorDragState.Update,
+          offset: details.offsetFromOrigin,
+        );
+        editableText.updateFloatingCursor(cursorPoint);
+      }
+    } else {
+      renderEditable.selectWordsInRange(
+        from: details.globalPosition - details.offsetFromOrigin - editableOffset - scrollableOffset,
+        to: details.globalPosition,
+        cause: SelectionChangedCause.longPress,
+      );
     }
 
     _showMagnifierIfSupportedByPlatform(details.globalPosition);
@@ -2911,9 +2892,9 @@ class TextSelectionGestureDetectorBuilder {
     if (!delegate.selectionEnabled) {
       return;
     }
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
+    switch (_textEditingBehavior.getTapSelectionBehavior(editableText.context)) {
+      case TextSelectionTapBehavior.darwinTouch:
+      case TextSelectionTapBehavior.darwinDesktop:
         if (!_lastSecondaryTapWasOnSelection || !renderEditable.hasFocus) {
           renderEditable.selectWord(cause: SelectionChangedCause.tap);
         }
@@ -2921,10 +2902,9 @@ class TextSelectionGestureDetectorBuilder {
           editableText.hideToolbar();
           editableText.showToolbar();
         }
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
+      case TextSelectionTapBehavior.android:
+      case TextSelectionTapBehavior.fuchsia:
+      case TextSelectionTapBehavior.desktop:
         if (!renderEditable.hasFocus) {
           renderEditable.selectPosition(cause: SelectionChangedCause.tap);
         }
@@ -2980,7 +2960,8 @@ class TextSelectionGestureDetectorBuilder {
     _dragStartViewportOffset = 0.0;
     _dragStartScrollOffset = 0.0;
     if (_isEditableTextMounted &&
-        defaultTargetPlatform == TargetPlatform.iOS &&
+        _textEditingBehavior.getTapSelectionBehavior(editableText.context) ==
+            TextSelectionTapBehavior.darwinTouch &&
         delegate.selectionEnabled &&
         editableText.textEditingValue.selection.isCollapsed) {
       // Update the floating cursor.
@@ -3074,14 +3055,10 @@ class TextSelectionGestureDetectorBuilder {
     if (renderEditable.maxLines == 1) {
       editableText.selectAll(SelectionChangedCause.tap);
     } else {
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.android:
-        case TargetPlatform.fuchsia:
-        case TargetPlatform.iOS:
-        case TargetPlatform.macOS:
-        case TargetPlatform.windows:
+      switch (_textEditingBehavior.getTripleTapGranularity(editableText.context)) {
+        case TextTripleTapGranularity.paragraph:
           _selectParagraphsInRange(from: details.globalPosition, cause: SelectionChangedCause.tap);
-        case TargetPlatform.linux:
+        case TextTripleTapGranularity.line:
           _selectLinesInRange(from: details.globalPosition, cause: SelectionChangedCause.tap);
       }
     }
@@ -3112,8 +3089,10 @@ class TextSelectionGestureDetectorBuilder {
     _dragStartScrollOffset = _scrollPosition;
     _dragStartViewportOffset = renderEditable.offset.pixels;
 
+    final TextEditingBehavior behavior = _textEditingBehavior;
     if (_TextSelectionGestureDetectorState._getEffectiveConsecutiveTapCount(
           details.consecutiveTapCount,
+          behavior.getConsecutiveTapCycle(editableText.context),
         ) >
         1) {
       // Do not set the selection on a consecutive tap and drag.
@@ -3121,19 +3100,14 @@ class TextSelectionGestureDetectorBuilder {
     }
 
     if (_isShiftPressed && renderEditable.selection != null && renderEditable.selection!.isValid) {
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.iOS:
-        case TargetPlatform.macOS:
-          _expandSelection(details.globalPosition, SelectionChangedCause.drag);
-        case TargetPlatform.android:
-        case TargetPlatform.fuchsia:
-        case TargetPlatform.linux:
-        case TargetPlatform.windows:
-          _extendSelection(details.globalPosition, SelectionChangedCause.drag);
+      if (behavior.handlesCanCross(editableText.context)) {
+        _expandSelection(details.globalPosition, SelectionChangedCause.drag);
+      } else {
+        _extendSelection(details.globalPosition, SelectionChangedCause.drag);
       }
     } else {
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.iOS:
+      switch (behavior.getTapSelectionBehavior(editableText.context)) {
+        case TextSelectionTapBehavior.darwinTouch:
           switch (details.kind) {
             case PointerDeviceKind.mouse:
             case PointerDeviceKind.trackpad:
@@ -3147,8 +3121,8 @@ class TextSelectionGestureDetectorBuilder {
             case PointerDeviceKind.unknown:
             case null:
           }
-        case TargetPlatform.android:
-        case TargetPlatform.fuchsia:
+        case TextSelectionTapBehavior.android:
+        case TextSelectionTapBehavior.fuchsia:
           switch (details.kind) {
             case PointerDeviceKind.mouse:
             case PointerDeviceKind.trackpad:
@@ -3160,8 +3134,8 @@ class TextSelectionGestureDetectorBuilder {
             case PointerDeviceKind.invertedStylus:
             case PointerDeviceKind.touch:
             case PointerDeviceKind.unknown:
-              // For Android, Fuchsia, and iOS platforms, a touch drag
-              // does not initiate unless the editable has focus.
+              // For mobile platforms, a touch drag does not initiate unless
+              // the editable has focus.
               if (renderEditable.hasFocus) {
                 renderEditable.selectPositionAt(
                   from: details.globalPosition,
@@ -3171,9 +3145,8 @@ class TextSelectionGestureDetectorBuilder {
               }
             case null:
           }
-        case TargetPlatform.linux:
-        case TargetPlatform.macOS:
-        case TargetPlatform.windows:
+        case TextSelectionTapBehavior.desktop:
+        case TextSelectionTapBehavior.darwinDesktop:
           renderEditable.selectPositionAt(
             from: details.globalPosition,
             cause: SelectionChangedCause.drag,
@@ -3210,11 +3183,15 @@ class TextSelectionGestureDetectorBuilder {
       };
       final Offset dragStartGlobalPosition = details.globalPosition - details.offsetFromOrigin;
 
-      // Select word by word.
-      if (_TextSelectionGestureDetectorState._getEffectiveConsecutiveTapCount(
+      final TextEditingBehavior behavior = _textEditingBehavior;
+      final int effectiveTapCount =
+          _TextSelectionGestureDetectorState._getEffectiveConsecutiveTapCount(
             details.consecutiveTapCount,
-          ) ==
-          2) {
+            behavior.getConsecutiveTapCycle(editableText.context),
+          );
+
+      // Select word by word.
+      if (effectiveTapCount == 2) {
         renderEditable.selectWordsInRange(
           from: dragStartGlobalPosition - editableOffset - scrollableOffset,
           to: details.globalPosition,
@@ -3234,15 +3211,16 @@ class TextSelectionGestureDetectorBuilder {
         }
       }
 
-      // Select paragraph-by-paragraph.
-      if (_TextSelectionGestureDetectorState._getEffectiveConsecutiveTapCount(
-            details.consecutiveTapCount,
-          ) ==
-          3) {
-        switch (defaultTargetPlatform) {
-          case TargetPlatform.android:
-          case TargetPlatform.fuchsia:
-          case TargetPlatform.iOS:
+      final TextSelectionTapBehavior tapBehavior = behavior.getTapSelectionBehavior(
+        editableText.context,
+      );
+
+      // Select paragraph-by-paragraph or line-by-line.
+      if (effectiveTapCount == 3) {
+        switch (tapBehavior) {
+          case TextSelectionTapBehavior.android:
+          case TextSelectionTapBehavior.fuchsia:
+          case TextSelectionTapBehavior.darwinTouch:
             switch (details.kind) {
               case PointerDeviceKind.mouse:
               case PointerDeviceKind.trackpad:
@@ -3261,24 +3239,27 @@ class TextSelectionGestureDetectorBuilder {
                 break;
             }
             return;
-          case TargetPlatform.linux:
-            return _selectLinesInRange(
-              from: dragStartGlobalPosition - editableOffset - scrollableOffset,
-              to: details.globalPosition,
-              cause: SelectionChangedCause.drag,
-            );
-          case TargetPlatform.windows:
-          case TargetPlatform.macOS:
-            return _selectParagraphsInRange(
-              from: dragStartGlobalPosition - editableOffset - scrollableOffset,
-              to: details.globalPosition,
-              cause: SelectionChangedCause.drag,
-            );
+          case TextSelectionTapBehavior.desktop:
+          case TextSelectionTapBehavior.darwinDesktop:
+            switch (behavior.getTripleTapGranularity(editableText.context)) {
+              case TextTripleTapGranularity.line:
+                return _selectLinesInRange(
+                  from: dragStartGlobalPosition - editableOffset - scrollableOffset,
+                  to: details.globalPosition,
+                  cause: SelectionChangedCause.drag,
+                );
+              case TextTripleTapGranularity.paragraph:
+                return _selectParagraphsInRange(
+                  from: dragStartGlobalPosition - editableOffset - scrollableOffset,
+                  to: details.globalPosition,
+                  cause: SelectionChangedCause.drag,
+                );
+            }
         }
       }
 
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.iOS:
+      switch (tapBehavior) {
+        case TextSelectionTapBehavior.darwinTouch:
           // With a mouse device, a drag should select the range from the origin of the drag
           // to the current position of the drag.
           //
@@ -3299,8 +3280,8 @@ class TextSelectionGestureDetectorBuilder {
               break;
           }
           return;
-        case TargetPlatform.android:
-        case TargetPlatform.fuchsia:
+        case TextSelectionTapBehavior.android:
+        case TextSelectionTapBehavior.fuchsia:
           // With a precise pointer device, such as a mouse, trackpad, or stylus,
           // the drag will select the text spanning the origin of the drag to the end of the drag.
           // With a touch device, the cursor should move with the drag.
@@ -3327,9 +3308,8 @@ class TextSelectionGestureDetectorBuilder {
               break;
           }
           return;
-        case TargetPlatform.macOS:
-        case TargetPlatform.linux:
-        case TargetPlatform.windows:
+        case TextSelectionTapBehavior.darwinDesktop:
+        case TextSelectionTapBehavior.desktop:
           return renderEditable.selectPositionAt(
             from: dragStartGlobalPosition - editableOffset - scrollableOffset,
             to: details.globalPosition,
@@ -3339,8 +3319,7 @@ class TextSelectionGestureDetectorBuilder {
     }
 
     if (_dragStartSelection!.isCollapsed ||
-        (defaultTargetPlatform != TargetPlatform.iOS &&
-            defaultTargetPlatform != TargetPlatform.macOS)) {
+        !_textEditingBehavior.handlesCanCross(editableText.context)) {
       return _extendSelection(details.globalPosition, SelectionChangedCause.drag);
     }
 
@@ -3394,6 +3373,7 @@ class TextSelectionGestureDetectorBuilder {
     if (_shouldShowSelectionToolbar &&
         _TextSelectionGestureDetectorState._getEffectiveConsecutiveTapCount(
               details.consecutiveTapCount,
+              _textEditingBehavior.getConsecutiveTapCycle(editableText.context),
             ) ==
             2) {
       editableText.showToolbar();
@@ -3592,34 +3572,20 @@ class _TextSelectionGestureDetectorState extends State<TextSelectionGestureDetec
   //
   // This method should be used in all instances when details.consecutiveTapCount
   // would be used.
-  static int _getEffectiveConsecutiveTapCount(int rawCount) {
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-        // From observation, these platform's reset their tap count to 0 when
-        // the number of consecutive taps exceeds 3. For example on Debian Linux
-        // with GTK, when going past a triple click, on the fourth click the
-        // selection is moved to the precise click position, on the fifth click
-        // the word at the position is selected, and on the sixth click the
-        // paragraph at the position is selected.
+  static int _getEffectiveConsecutiveTapCount(int rawCount, TextConsecutiveTapCycle cycle) {
+    switch (cycle) {
+      case TextConsecutiveTapCycle.reset:
         return rawCount <= 3 ? rawCount : (rawCount % 3 == 0 ? 3 : rawCount % 3);
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-        // From observation, these platform's either hold their tap count at 3.
-        // For example on macOS, when going past a triple click, the selection
-        // should be retained at the paragraph that was first selected on triple
-        // click.
+      case TextConsecutiveTapCycle.clamp:
         return math.min(rawCount, 3);
-      case TargetPlatform.windows:
-        // From observation, this platform's consecutive tap actions alternate
-        // between double click and triple click actions. For example, after a
-        // triple click has selected a paragraph, on the next click the word at
-        // the clicked position will be selected, and on the next click the
-        // paragraph at the position is selected.
+      case TextConsecutiveTapCycle.alternate:
         return rawCount < 2 ? rawCount : 2 + rawCount % 2;
     }
   }
+
+  TextConsecutiveTapCycle get _consecutiveTapCycle =>
+      (TextEditingConfiguration.maybeOf(context) ?? const TextEditingBehavior())
+          .getConsecutiveTapCycle(context);
 
   void _handleTapTrackStart() {
     widget.onTapTrackStart?.call();
@@ -3637,17 +3603,21 @@ class _TextSelectionGestureDetectorState extends State<TextSelectionGestureDetec
     // because it's 2 single taps, each of which may do different things depending
     // on whether it's a single tap, the first tap of a double tap, the second
     // tap held down, a clean double tap etc.
-    if (_getEffectiveConsecutiveTapCount(details.consecutiveTapCount) == 2) {
+    final int tapCount = _getEffectiveConsecutiveTapCount(
+      details.consecutiveTapCount,
+      _consecutiveTapCycle,
+    );
+    if (tapCount == 2) {
       return widget.onDoubleTapDown?.call(details);
     }
 
-    if (_getEffectiveConsecutiveTapCount(details.consecutiveTapCount) == 3) {
+    if (tapCount == 3) {
       return widget.onTripleTapDown?.call(details);
     }
   }
 
   void _handleTapUp(TapDragUpDetails details) {
-    if (_getEffectiveConsecutiveTapCount(details.consecutiveTapCount) == 1) {
+    if (_getEffectiveConsecutiveTapCount(details.consecutiveTapCount, _consecutiveTapCycle) == 1) {
       widget.onSingleTapUp?.call(details);
       widget.onUserTap?.call();
     } else if (widget.onUserTapAlwaysCalled) {
@@ -3731,10 +3701,12 @@ class _TextSelectionGestureDetectorState extends State<TextSelectionGestureDetec
     if (widget.onDragSelectionStart != null ||
         widget.onDragSelectionUpdate != null ||
         widget.onDragSelectionEnd != null) {
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.android:
-        case TargetPlatform.fuchsia:
-        case TargetPlatform.iOS:
+      final TextSelectionTapBehavior tapBehavior = TextEditingConfiguration.of(context)
+          .getTapSelectionBehavior(context);
+      switch (tapBehavior) {
+        case TextSelectionTapBehavior.android:
+        case TextSelectionTapBehavior.fuchsia:
+        case TextSelectionTapBehavior.darwinTouch:
           gestures[TapAndHorizontalDragGestureRecognizer] =
               GestureRecognizerFactoryWithHandlers<TapAndHorizontalDragGestureRecognizer>(
                 () => TapAndHorizontalDragGestureRecognizer(debugOwner: this),
@@ -3743,7 +3715,7 @@ class _TextSelectionGestureDetectorState extends State<TextSelectionGestureDetec
                     // Text selection should start from the position of the first pointer
                     // down event.
                     ..dragStartBehavior = DragStartBehavior.down
-                    ..eagerVictoryOnDrag = defaultTargetPlatform != TargetPlatform.iOS
+                    ..eagerVictoryOnDrag = tapBehavior != TextSelectionTapBehavior.darwinTouch
                     ..onTapTrackStart = _handleTapTrackStart
                     ..onTapTrackReset = _handleTapTrackReset
                     ..onTapDown = _handleTapDown
@@ -3754,9 +3726,8 @@ class _TextSelectionGestureDetectorState extends State<TextSelectionGestureDetec
                     ..onCancel = _handleTapCancel;
                 },
               );
-        case TargetPlatform.linux:
-        case TargetPlatform.macOS:
-        case TargetPlatform.windows:
+        case TextSelectionTapBehavior.desktop:
+        case TextSelectionTapBehavior.darwinDesktop:
           gestures[TapAndPanGestureRecognizer] =
               GestureRecognizerFactoryWithHandlers<TapAndPanGestureRecognizer>(
                 () => TapAndPanGestureRecognizer(debugOwner: this),

@@ -883,29 +883,23 @@ class PlatformProvidedMenuItem extends PlatformMenuItem {
   /// Checks to see if the given default menu type is supported on this
   /// platform.
   static bool hasMenu(PlatformProvidedMenuItemType menu) {
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-      case TargetPlatform.iOS:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        return false;
-      case TargetPlatform.macOS:
-        return const <PlatformProvidedMenuItemType>{
-          PlatformProvidedMenuItemType.about,
-          PlatformProvidedMenuItemType.quit,
-          PlatformProvidedMenuItemType.servicesSubmenu,
-          PlatformProvidedMenuItemType.hide,
-          PlatformProvidedMenuItemType.hideOtherApplications,
-          PlatformProvidedMenuItemType.showAllApplications,
-          PlatformProvidedMenuItemType.startSpeaking,
-          PlatformProvidedMenuItemType.stopSpeaking,
-          PlatformProvidedMenuItemType.toggleFullScreen,
-          PlatformProvidedMenuItemType.minimizeWindow,
-          PlatformProvidedMenuItemType.zoomWindow,
-          PlatformProvidedMenuItemType.arrangeWindowsInFront,
-        }.contains(menu);
+    if (defaultRuntimePlatform == RuntimePlatform.macOS) {
+      return const <PlatformProvidedMenuItemType>{
+        PlatformProvidedMenuItemType.about,
+        PlatformProvidedMenuItemType.quit,
+        PlatformProvidedMenuItemType.servicesSubmenu,
+        PlatformProvidedMenuItemType.hide,
+        PlatformProvidedMenuItemType.hideOtherApplications,
+        PlatformProvidedMenuItemType.showAllApplications,
+        PlatformProvidedMenuItemType.startSpeaking,
+        PlatformProvidedMenuItemType.stopSpeaking,
+        PlatformProvidedMenuItemType.toggleFullScreen,
+        PlatformProvidedMenuItemType.minimizeWindow,
+        PlatformProvidedMenuItemType.zoomWindow,
+        PlatformProvidedMenuItemType.arrangeWindowsInFront,
+      }.contains(menu);
     }
+    return false;
   }
 
   @override
@@ -916,7 +910,7 @@ class PlatformProvidedMenuItem extends PlatformMenuItem {
     assert(() {
       if (!hasMenu(type)) {
         throw ArgumentError(
-          'Platform ${defaultTargetPlatform.name} has no platform provided menu for '
+          'Platform ${defaultRuntimePlatform.name} has no platform provided menu for '
           '$type. Call PlatformProvidedMenuItem.hasMenu to determine this before '
           'instantiating one.',
         );

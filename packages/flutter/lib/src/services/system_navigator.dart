@@ -25,22 +25,13 @@ abstract final class SystemNavigator {
   ///    for predictive back in native Android apps.
   static Future<void> setFrameworkHandlesBack(bool frameworkHandlesBack) async {
     // Currently, this method call is only relevant on Android.
-    if (kIsWeb) {
+    if (kIsWeb || defaultRuntimePlatform != RuntimePlatform.android) {
       return;
     }
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        return;
-      case TargetPlatform.android:
-        return SystemChannels.platform.invokeMethod<void>(
-          'SystemNavigator.setFrameworkHandlesBack',
-          frameworkHandlesBack,
-        );
-    }
+    return SystemChannels.platform.invokeMethod<void>(
+      'SystemNavigator.setFrameworkHandlesBack',
+      frameworkHandlesBack,
+    );
   }
 
   /// Removes the topmost Flutter instance, presenting what was before

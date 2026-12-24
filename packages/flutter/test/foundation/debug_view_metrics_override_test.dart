@@ -793,10 +793,13 @@ void main() {
       expect(wrapped.lineHeightScaleFactorOverride, real.lineHeightScaleFactorOverride);
       expect(wrapped.locale, real.locale);
       expect(wrapped.locales, real.locales);
+      expect(wrapped.capabilities, real.capabilities);
+      // ignore: deprecated_member_use
       expect(wrapped.nativeSpellCheckServiceDefined, real.nativeSpellCheckServiceDefined);
       expect(wrapped.brieflyShowPassword, real.brieflyShowPassword);
       expect(wrapped.paragraphSpacingOverride, real.paragraphSpacingOverride);
       expect(wrapped.semanticsEnabled, real.semanticsEnabled);
+      // ignore: deprecated_member_use
       expect(wrapped.supportsShowingSystemContextMenu, real.supportsShowingSystemContextMenu);
       expect(wrapped.systemFontFamily, real.systemFontFamily);
       expect(wrapped.wordSpacingOverride, real.wordSpacingOverride);

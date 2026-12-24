@@ -228,7 +228,7 @@ TextSpan buildTextSpanWithSpellCheckSuggestions(
   // TODO(camsim99): The two separate strategies for building TextSpan trees
   // based on the availability of a composing region should be merged:
   // https://github.com/flutter/flutter/issues/124142.
-  final shouldConsiderComposingRegion = defaultTargetPlatform == TargetPlatform.android;
+  final shouldConsiderComposingRegion = defaultRuntimePlatform == RuntimePlatform.android;
   if (shouldConsiderComposingRegion) {
     return TextSpan(
       style: style,

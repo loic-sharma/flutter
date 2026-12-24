@@ -404,7 +404,7 @@ class FormState extends State<Form> {
 
     if (errorMessage.isNotEmpty && MediaQuery.supportsAnnounceOf(context)) {
       final TextDirection directionality = Directionality.of(context);
-      if (defaultTargetPlatform == TargetPlatform.iOS) {
+      if (defaultRuntimePlatform == RuntimePlatform.iOS) {
         unawaited(
           Future<void>(() async {
             await Future<void>.delayed(_kIOSAnnouncementDelayDuration);

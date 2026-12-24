@@ -247,6 +247,41 @@ class VerticalCaretMovementRun implements Iterator<TextPosition> {
   }
 }
 
+/// Describes how selecting a word at a whitespace offset behaves in
+/// [RenderEditable].
+enum TextSelectionWhitespaceBehavior {
+  /// Selects the contiguous whitespace run reported by
+  /// [TextPainter.getWordBoundary] at the tapped offset without expanding to
+  /// an adjacent word.
+  ///
+  /// For example, selecting a space in `"hello   world"` selects `"   "`.
+  ///
+  /// This is the default on desktop platforms, Fuchsia, and editable fields on
+  /// Android.
+  selectWhitespace,
+
+  /// Selects from the start of the previous word to the tapped offset; if there
+  /// is no previous word, selects from the tapped offset to the end of the next
+  /// word; if neither exists, collapses the selection at the tapped offset.
+  ///
+  /// For example, selecting a space in `"hello   world"` selects from the start
+  /// of `"hello"` to the tapped offset.
+  ///
+  /// This matches iOS word selection conventions.
+  selectAdjacentWord,
+
+  /// Selects from the start of the previous word to the tapped offset; if there
+  /// is no previous word, selects the single whitespace code unit at the tapped
+  /// offset.
+  ///
+  /// For example, selecting the leading space in `"  hello"` selects only that
+  /// single space, whereas selecting a space in `"hello   world"` selects from
+  /// the start of `"hello"` to the tapped offset.
+  ///
+  /// This matches read-only field word selection conventions on Android.
+  selectPreviousWordOrSingleWhitespace,
+}
+
 /// Displays some text in a scrollable container with a potentially blinking
 /// cursor and with gesture recognizers.
 ///
@@ -330,6 +365,8 @@ class RenderEditable extends RenderBox
     required this.textSelectionDelegate,
     RenderEditablePainter? painter,
     RenderEditablePainter? foregroundPainter,
+    this._useDarwinCaretGeometry,
+    this.whitespaceSelectionBehavior,
     List<RenderBox>? children,
   }) : assert(maxLines == null || maxLines > 0),
        assert(minLines == null || minLines > 0),
@@ -512,6 +549,41 @@ class RenderEditable extends RenderBox
         if (!paintCursorAboveText) _caretPainter,
       ],
     );
+  }
+
+  /// Whether to use Darwin-style caret geometry (iOS/macOS: taller caret
+  /// centered vertically on the glyph).
+  ///
+  /// When null, defaults to `defaultRuntimePlatform.isDarwin`.
+  bool? get useDarwinCaretGeometry => _useDarwinCaretGeometry;
+  bool? _useDarwinCaretGeometry;
+  set useDarwinCaretGeometry(bool? value) {
+    if (_useDarwinCaretGeometry == value) {
+      return;
+    }
+    _useDarwinCaretGeometry = value;
+    markNeedsLayout();
+  }
+
+  bool get _effectiveUseDarwinCaretGeometry =>
+      _useDarwinCaretGeometry ?? defaultRuntimePlatform.isDarwin;
+
+  /// How word selection behaves when triggered on a whitespace character.
+  ///
+  /// When null, defaults based on [defaultRuntimePlatform].
+  TextSelectionWhitespaceBehavior? whitespaceSelectionBehavior;
+
+  TextSelectionWhitespaceBehavior get _effectiveWhitespaceSelectionBehavior {
+    if (whitespaceSelectionBehavior != null) {
+      return whitespaceSelectionBehavior!;
+    }
+    if (defaultRuntimePlatform == RuntimePlatform.iOS) {
+      return TextSelectionWhitespaceBehavior.selectAdjacentWord;
+    }
+    if (defaultRuntimePlatform == RuntimePlatform.android && readOnly) {
+      return TextSelectionWhitespaceBehavior.selectPreviousWordOrSingleWhitespace;
+    }
+    return TextSelectionWhitespaceBehavior.selectWhitespace;
   }
 
   /// Whether the [handleEvent] will propagate pointer events to selection
@@ -1329,7 +1401,7 @@ class RenderEditable extends RenderBox
     // once we can support it.
     // https://github.com/flutter/flutter/issues/77957
     if (_semanticsInfo!.any((InlineSpanSemanticsInformation info) => info.recognizer != null) &&
-        defaultTargetPlatform != TargetPlatform.macOS) {
+        defaultRuntimePlatform != RuntimePlatform.macOS) {
       assert(readOnly && !obscureText);
       // For Selectable rich text with recognizer, we need to create a semantics
       // node for each text fragment.
@@ -1823,33 +1895,29 @@ class RenderEditable extends RenderBox
     caretRect = Offset(caretX, caretRect.top) & caretRect.size;
 
     final double fullHeight = _textPainter.getFullHeightForCaret(caretPosition, caretPrototype);
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-        // Center the caret vertically along the text.
-        final double heightDiff = fullHeight - caretRect.height;
-        caretRect = Rect.fromLTWH(
-          caretRect.left,
-          caretRect.top + heightDiff / 2,
-          caretRect.width,
-          caretRect.height,
-        );
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        // Override the height to take the full height of the glyph at the TextPosition
-        // when not on iOS. iOS has special handling that creates a taller caret.
-        // TODO(garyq): see https://github.com/flutter/flutter/issues/120836.
-        final double caretHeight = cursorHeight;
-        // Center the caret vertically along the text.
-        final double heightDiff = fullHeight - caretHeight;
-        caretRect = Rect.fromLTWH(
-          caretRect.left,
-          caretRect.top - _kCaretHeightOffset + heightDiff / 2,
-          caretRect.width,
-          caretHeight,
-        );
+    if (_effectiveUseDarwinCaretGeometry) {
+      // Center the caret vertically along the text.
+      final double heightDiff = fullHeight - caretRect.height;
+      caretRect = Rect.fromLTWH(
+        caretRect.left,
+        caretRect.top + heightDiff / 2,
+        caretRect.width,
+        caretRect.height,
+      );
+    } else {
+      // Override the height to take the full height of the glyph at the TextPosition
+      // when not using Apple caret geometry. Apple platforms have special handling
+      // that creates a taller caret.
+      // TODO(garyq): see https://github.com/flutter/flutter/issues/120836.
+      final double caretHeight = cursorHeight;
+      // Center the caret vertically along the text.
+      final double heightDiff = fullHeight - caretHeight;
+      caretRect = Rect.fromLTWH(
+        caretRect.left,
+        caretRect.top - _kCaretHeightOffset + heightDiff / 2,
+        caretRect.width,
+        caretHeight,
+      );
     }
 
     caretRect = caretRect.shift(_paintOffset);
@@ -2231,8 +2299,8 @@ class RenderEditable extends RenderBox
     if (effectiveOffset > 0 &&
         TextLayoutMetrics.isWhitespace(plainText.codeUnitAt(effectiveOffset))) {
       final TextRange? previousWord = _getPreviousWord(word.start);
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.iOS:
+      switch (_effectiveWhitespaceSelectionBehavior) {
+        case TextSelectionWhitespaceBehavior.selectAdjacentWord:
           if (previousWord == null) {
             final TextRange? nextWord = _getNextWord(word.start);
             if (nextWord == null) {
@@ -2241,17 +2309,12 @@ class RenderEditable extends RenderBox
             return TextSelection(baseOffset: position.offset, extentOffset: nextWord.end);
           }
           return TextSelection(baseOffset: previousWord.start, extentOffset: position.offset);
-        case TargetPlatform.android:
-          if (readOnly) {
-            if (previousWord == null) {
-              return TextSelection(baseOffset: position.offset, extentOffset: position.offset + 1);
-            }
-            return TextSelection(baseOffset: previousWord.start, extentOffset: position.offset);
+        case TextSelectionWhitespaceBehavior.selectPreviousWordOrSingleWhitespace:
+          if (previousWord == null) {
+            return TextSelection(baseOffset: position.offset, extentOffset: position.offset + 1);
           }
-        case TargetPlatform.fuchsia:
-        case TargetPlatform.macOS:
-        case TargetPlatform.linux:
-        case TargetPlatform.windows:
+          return TextSelection(baseOffset: previousWord.start, extentOffset: position.offset);
+        case TextSelectionWhitespaceBehavior.selectWhitespace:
           break;
       }
     }
@@ -2313,20 +2376,15 @@ class RenderEditable extends RenderBox
   /// of the cursor for iOS is approximate and obtained through an eyeball
   /// comparison.
   void _computeCaretPrototype() {
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-        _caretPrototype = Rect.fromLTWH(0.0, 0.0, cursorWidth, cursorHeight + 2);
-      case TargetPlatform.android:
-      case TargetPlatform.fuchsia:
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        _caretPrototype = Rect.fromLTWH(
-          0.0,
-          _kCaretHeightOffset,
-          cursorWidth,
-          cursorHeight - 2.0 * _kCaretHeightOffset,
-        );
+    if (_effectiveUseDarwinCaretGeometry) {
+      _caretPrototype = Rect.fromLTWH(0.0, 0.0, cursorWidth, cursorHeight + 2);
+    } else {
+      _caretPrototype = Rect.fromLTWH(
+        0.0,
+        _kCaretHeightOffset,
+        cursorWidth,
+        cursorHeight - 2.0 * _kCaretHeightOffset,
+      );
     }
   }
 

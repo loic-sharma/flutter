@@ -128,7 +128,7 @@ class SystemContextMenu extends StatefulWidget {
   ///  * [isSupportedByField], which uses this method and determines whether an
   ///    individual [EditableTextState] supports the system context menu.
   static bool isSupported(BuildContext context) {
-    return defaultTargetPlatform == TargetPlatform.iOS &&
+    return defaultRuntimePlatform == RuntimePlatform.iOS &&
         (MediaQuery.maybeSupportsShowingSystemContextMenu(context) ?? false);
   }
 

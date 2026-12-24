@@ -16,7 +16,7 @@ export 'package:characters/characters.dart';
 export 'package:vector_math/vector_math_64.dart' show Matrix4;
 
 export 'foundation.dart' show Brightness, UniqueKey;
-export 'rendering.dart' show TextSelectionHandleType;
+export 'rendering.dart' show TextSelectionHandleType, TextSelectionWhitespaceBehavior;
 export 'src/widgets/accessibility_evaluations.dart';
 export 'src/widgets/actions.dart';
 export 'src/widgets/adapter.dart';
@@ -167,6 +167,7 @@ export 'src/widgets/system_context_menu.dart';
 export 'src/widgets/table.dart';
 export 'src/widgets/tap_region.dart';
 export 'src/widgets/text.dart';
+export 'src/widgets/text_editing_configuration.dart';
 export 'src/widgets/text_editing_intents.dart';
 export 'src/widgets/text_selection.dart';
 export 'src/widgets/text_selection_toolbar_anchors.dart';

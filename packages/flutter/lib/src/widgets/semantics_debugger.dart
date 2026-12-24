@@ -273,7 +273,7 @@ class _SemanticsDebuggerPainter extends CustomPainter {
     // Therefore, having two identical strings is the same as having a single
     // string.
     final bool shouldIgnoreDuplicatedLabel =
-        defaultTargetPlatform == TargetPlatform.android &&
+        defaultRuntimePlatform == RuntimePlatform.android &&
         data.attributedLabel.string == data.tooltip;
     final String tooltipAndLabel = <String>[
       if (data.tooltip.isNotEmpty) data.tooltip,

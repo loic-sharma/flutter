@@ -170,11 +170,9 @@ class AccessibilityInspector {
     // TODO(hannah-hyj): If we add a "target platforms" option on the devtool side,
     // we can display violations for both iOS/android standards
     // regardless of the testing device platform.
-    final Size minSize = switch (defaultTargetPlatform) {
-      TargetPlatform.android => const Size(48.0, 48.0),
-      TargetPlatform.iOS || TargetPlatform.macOS => const Size(44.0, 44.0),
-      _ => const Size(48.0, 48.0),
-    };
+    final minSize = defaultRuntimePlatform.isDarwin
+        ? const Size(44.0, 44.0)
+        : const Size(48.0, 48.0);
 
     final issues = <Map<String, Object?>>[];
 

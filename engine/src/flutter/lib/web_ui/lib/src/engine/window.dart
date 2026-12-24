@@ -480,10 +480,12 @@ final class EngineFlutterWindow extends EngineFlutterView implements ui.Singleto
   double get textScaleFactor => platformDispatcher.textScaleFactor;
 
   @override
-  bool get nativeSpellCheckServiceDefined => platformDispatcher.nativeSpellCheckServiceDefined;
+  bool get nativeSpellCheckServiceDefined =>
+      platformDispatcher.capabilities.nativeSpellCheckServiceDefined;
 
   @override
-  bool get supportsShowingSystemContextMenu => platformDispatcher.supportsShowingSystemContextMenu;
+  bool get supportsShowingSystemContextMenu =>
+      platformDispatcher.capabilities.supportsShowingSystemContextMenu;
 
   @override
   bool get brieflyShowPassword => platformDispatcher.brieflyShowPassword;

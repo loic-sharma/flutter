@@ -573,14 +573,16 @@ class SingletonFlutterWindow extends FlutterView {
   /// This option is used by [EditableTextState] to define its
   /// [SpellCheckConfiguration] when spell check is enabled, but no spell check
   /// service is specified.
-  bool get nativeSpellCheckServiceDefined => platformDispatcher.nativeSpellCheckServiceDefined;
+  bool get nativeSpellCheckServiceDefined =>
+      platformDispatcher.capabilities.nativeSpellCheckServiceDefined;
 
   /// Whether showing system context menu is supported on the current platform.
   ///
   /// This option is used by [AdaptiveTextSelectionToolbar] to decide whether
   /// to show system context menu, or to fallback to the default Flutter context
   /// menu.
-  bool get supportsShowingSystemContextMenu => platformDispatcher.supportsShowingSystemContextMenu;
+  bool get supportsShowingSystemContextMenu =>
+      platformDispatcher.capabilities.supportsShowingSystemContextMenu;
 
   /// Whether briefly displaying the characters as you type in obscured text
   /// fields is enabled in system settings.
@@ -936,6 +938,7 @@ class AccessibilityFeatures {
   static const int _kNoAutoPlayAnimatedImagesIndex = 1 << 8;
   static const int _kNoAutoPlayVideosIndex = 1 << 9;
   static const int _kDeterministicCursorIndex = 1 << 10;
+  static const int _kNoModalBarrierDismissalIndex = 1 << 11;
 
   // A bitfield which represents each enabled feature.
   final int _index;
@@ -1017,6 +1020,15 @@ class AccessibilityFeatures {
   /// Only supported on iOS.
   bool get deterministicCursor => _kDeterministicCursorIndex & _index != 0;
 
+  /// Whether assistive technologies on the current platform expect modal
+  /// barriers to be dismissible via semantics actions.
+  ///
+  /// Typically `true` on Android, iOS, and macOS, and `false` on Fuchsia,
+  /// Linux, and Windows.
+  // This index check is inverted (== 0 vs != 0) so that platforms default to
+  // allowing modal barrier dismissal unless they opt out.
+  bool get supportsModalBarrierDismissal => _kNoModalBarrierDismissalIndex & _index == 0;
+
   @override
   String toString() {
     final features = <String>[];
@@ -1052,6 +1064,9 @@ class AccessibilityFeatures {
     }
     if (deterministicCursor) {
       features.add('deterministicCursor');
+    }
+    if (supportsModalBarrierDismissal) {
+      features.add('supportsModalBarrierDismissal');
     }
     return 'AccessibilityFeatures$features';
   }
