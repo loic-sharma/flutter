@@ -6,12 +6,15 @@
 #include "flutter/shell/platform/linux/testing/linux_test.h"
 #include "gtest/gtest.h"
 
+#include <cstring>
+
 #include "flutter/shell/platform/embedder/test_utils/proc_table_replacement.h"
 #include "flutter/shell/platform/linux/fl_engine_private.h"
 #include "flutter/shell/platform/linux/fl_framebuffer.h"
 #include "flutter/shell/platform/linux/public/flutter_linux/fl_engine.h"
 #include "flutter/shell/platform/linux/public/flutter_linux/fl_json_message_codec.h"
 #include "flutter/shell/platform/linux/public/flutter_linux/fl_string_codec.h"
+#include "flutter/shell/platform/linux/testing/fl_test_gtk_logs.h"
 #include "flutter/shell/platform/linux/testing/mock_epoxy.h"
 #include "flutter/shell/platform/linux/testing/mock_renderable.h"
 
@@ -19,6 +22,41 @@
 // NOLINTBEGIN(clang-analyzer-core.StackAddressEscape)
 
 class FlEngineTest : public flutter::testing::LinuxTest {};
+
+// The number of merged threads warnings logged since
+// monitor_merged_threads_warnings was called.
+static int merged_threads_warning_count = 0;
+
+// Counts the warnings logged about merged threads being disabled. This checks
+// the message as starting an engine can log other, unrelated, warnings.
+static GLogWriterOutput merged_threads_log_writer(GLogLevelFlags log_level,
+                                                  const GLogField* fields,
+                                                  gsize n_fields,
+                                                  gpointer user_data) {
+  if ((log_level & G_LOG_LEVEL_WARNING) == 0) {
+    return G_LOG_WRITER_UNHANDLED;
+  }
+
+  for (gsize i = 0; i < n_fields; i++) {
+    if (strcmp(fields[i].key, "MESSAGE") != 0) {
+      continue;
+    }
+    const gchar* message = static_cast<const gchar*>(fields[i].value);
+    if (g_strstr_len(message, fields[i].length, "Merged threads is disabled")) {
+      merged_threads_warning_count++;
+      return G_LOG_WRITER_HANDLED;
+    }
+  }
+
+  return G_LOG_WRITER_UNHANDLED;
+}
+
+// Starts counting merged threads warnings. The log writer is reset by the
+// LinuxTest constructor when the next test starts.
+static void monitor_merged_threads_warnings() {
+  merged_threads_warning_count = 0;
+  flutter::testing::fl_ensure_gtk_init(merged_threads_log_writer);
+}
 
 // Checks notifying display updates works.
 TEST_F(FlEngineTest, NotifyDisplayUpdate) {
@@ -470,8 +508,10 @@ TEST_F(FlEngineTest, UIIsolateDefaultThreadPolicy) {
   fl_engine_get_embedder_api(engine)->RunInitialized =
       MOCK_ENGINE_PROC(RunInitialized, ([](auto engine) { return kSuccess; }));
 
+  monitor_merged_threads_warnings();
   StartEngine();
   EXPECT_TRUE(same_task_runner);
+  EXPECT_EQ(merged_threads_warning_count, 0);
 }
 
 TEST_F(FlEngineTest, UIIsolateOnPlatformTaskRunner) {
@@ -492,8 +532,10 @@ TEST_F(FlEngineTest, UIIsolateOnPlatformTaskRunner) {
   fl_engine_get_embedder_api(engine)->RunInitialized =
       MOCK_ENGINE_PROC(RunInitialized, ([](auto engine) { return kSuccess; }));
 
+  monitor_merged_threads_warnings();
   StartEngine();
   EXPECT_TRUE(same_task_runner);
+  EXPECT_EQ(merged_threads_warning_count, 0);
 }
 
 TEST_F(FlEngineTest, UIIsolateOnSeparateThread) {
@@ -513,8 +555,10 @@ TEST_F(FlEngineTest, UIIsolateOnSeparateThread) {
   fl_engine_get_embedder_api(engine)->RunInitialized =
       MOCK_ENGINE_PROC(RunInitialized, ([](auto engine) { return kSuccess; }));
 
+  monitor_merged_threads_warnings();
   StartEngine();
   EXPECT_TRUE(separate_thread);
+  EXPECT_EQ(merged_threads_warning_count, 1);
 }
 
 TEST_F(FlEngineTest, Locales) {
