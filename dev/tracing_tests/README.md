@@ -7,6 +7,10 @@ used by `dev/bots/test.dart`'s `runTracingTests` function to check
 whether aspects of the tracing logic in the framework get compiled out
 in profile and release builds. They're not meant to be run directly.
 
+The `lib/text_field.dart` file is used by `dev/bots/test.dart`'s
+`runEmbeddingTreeShakingTests` function to check that release builds don't
+include code for features that the target platform doesn't support.
+
 The strings in these files are used in `dev/bots/test.dart`.
 
 ## Tests

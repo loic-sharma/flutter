@@ -58,6 +58,7 @@ import 'package:meta/meta.dart';
 import 'assertions.dart';
 import 'collections.dart';
 import 'diagnostics.dart';
+import 'embedding.dart';
 import 'memory_allocations.dart';
 import 'platform.dart';
 import 'print.dart';
@@ -89,6 +90,7 @@ bool debugAssertAllFoundationVarsUnset(
   assert(() {
     if (debugPrint != debugPrintOverride ||
         debugDefaultTargetPlatformOverride != null ||
+        debugEmbeddingOverride != null ||
         debugDoublePrecision != null ||
         debugBrightnessOverride != null ||
         debugViewMetricsOverrides.isNotEmpty) {

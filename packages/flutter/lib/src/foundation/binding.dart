@@ -161,6 +161,7 @@ abstract class BindingBase {
       _debugConstructed = true;
       return true;
     }());
+    _initializationStarted = true;
 
     assert(
       _debugInitializedType == null,
@@ -178,6 +179,13 @@ abstract class BindingBase {
       FlutterTimeline.finishSync();
     }
   }
+
+  /// Whether a binding has started to initialize in this isolate.
+  ///
+  /// Unlike [debugBindingType], this is also tracked in release builds.
+  @internal
+  static bool get initializationStarted => _initializationStarted;
+  static bool _initializationStarted = false;
 
   bool _debugConstructed = false;
   static Type? _debugInitializedType;

@@ -56,6 +56,39 @@ void main() {
       ]);
     });
 
+    test('forwards the Dart defines to the native build', () async {
+      final Directory project = Directory.systemTemp.createTempSync('linux_build_test.');
+      addTearDown(() => project.deleteSync(recursive: true));
+      for (final path in <String>['artifacts/libflutter_linux_gtk.so', 'artifacts/icudtl.dat']) {
+        File('${project.path}/$path').createSync(recursive: true);
+      }
+      // The build fails after it writes the file, whether or not cmake is
+      // installed.
+      File('${project.path}/linux/CMakeLists.txt')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('message(FATAL_ERROR "test")');
+      final context = ExtensionBuildContext(
+        buildMode: BuildMode.debug,
+        dartDefines: const <String, String>{kRuntimePlatformDefine: 'custom'},
+        flutterRoot: Uri.directory('/flutter'),
+        mainPath: 'lib/main.dart',
+        outputDir: project.uri.resolve('build/'),
+        projectRoot: project.uri,
+        resolvedArtifacts: <String, String>{
+          LinuxArtifacts.linuxDesktopPath.name: '${project.path}/artifacts',
+          LinuxArtifacts.linuxHeaders.name: '${project.path}/headers',
+          BuiltInArtifacts.icuData.name: '${project.path}/artifacts/icudtl.dat',
+        },
+        trackWidgetCreation: true,
+        treeShakeIcons: false,
+      );
+      await expectLater(const CustomLinuxBuildTarget().build(context), throwsException);
+      expect(
+        File('${project.path}/linux/flutter/ephemeral/generated_config.cmake').readAsStringSync(),
+        contains('"DART_DEFINES=${context.encodedDartDefines}"'),
+      );
+    }, testOn: 'linux');
+
     test(
       'initialize registers getBuildTargets, getAssembleTargets, build, and assemble RPC handlers',
       () async {

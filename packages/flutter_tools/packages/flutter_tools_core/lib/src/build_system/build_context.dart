@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'dart:convert';
+
 import 'package:collection/collection.dart';
 import 'package:meta/meta.dart';
 
@@ -137,8 +139,23 @@ class ExtensionBuildContext {
   /// feature flags and `String` for string options, omitting unset keys).
   final Map<String, Object?> configuration;
 
-  /// Compile-time environment declarations passed via `--dart-define` and `--dart-define-from-file`.
+  /// Compile-time environment declarations passed via `--dart-define` and
+  /// `--dart-define-from-file`, and the ones that the Flutter tool adds.
+  ///
+  /// Extensions that run `flutter assemble` in another process must forward all
+  /// of these. See [encodedDartDefines].
   final Map<String, String> dartDefines;
+
+  /// The [dartDefines] in the format of the `--DartDefines` option of
+  /// `flutter assemble` and of the `DART_DEFINES` environment variable that the
+  /// `tool_backend` scripts read.
+  ///
+  /// The Flutter tool selects the Dart code of an out-of-tree embedder from
+  /// these. If they are not forwarded, the application is built without it.
+  String get encodedDartDefines => <String>[
+    for (final MapEntry(:String key, :String value) in dartDefines.entries)
+      base64.encode(utf8.encode('$key=$value')),
+  ].join(',');
 
   /// Whether Dart symbol obfuscation (`--obfuscate`) is enabled.
   final bool dartObfuscation;

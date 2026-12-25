@@ -5079,7 +5079,9 @@ class EditableTextState extends State<EditableText>
   _ScribbleCacheKey? _scribbleCacheKey;
 
   void _updateSelectionRects({bool force = false}) {
-    if (!_stylusHandwritingEnabled || defaultTargetPlatform != TargetPlatform.iOS) {
+    if (!_stylusHandwritingEnabled ||
+        EmbeddingBase.instance.stylusHandwritingSupport !=
+            StylusHandwritingSupport.platformInitiated) {
       return;
     }
 

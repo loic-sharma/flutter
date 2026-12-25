@@ -19,13 +19,17 @@ import '../base/common.dart';
 import '../base/config.dart';
 import '../base/file_system.dart';
 import '../base/logger.dart';
+import '../base/net.dart' show UrlTunneller;
 import '../build_info.dart';
+import '../build_system/embedding.dart';
 import '../build_system/targets/extension.dart';
 import '../cache.dart';
+import '../compile.dart';
 import '../device.dart';
 import '../device_port_forwarder.dart';
 import '../emulator.dart';
 import '../project.dart';
+import '../resident_runner.dart';
 import '../vmservice.dart';
 import 'extension_artifact_manager.dart';
 import 'extension_build_manager.dart';
@@ -792,6 +796,43 @@ class ExtensionBackedDevice extends Device {
 
   @override
   DevicePortForwarder? get portForwarder => null;
+
+  /// Creates a [FlutterDevice] that compiles the application for the out-of-tree
+  /// platform of this device.
+  @override
+  Future<FlutterDevice> createFlutterDevice({
+    required BuildInfo buildInfo,
+    required FlutterDeviceFactoryContext context,
+    required FlutterProject flutterProject,
+    DebuggingOptions? debuggingOptions,
+    Map<String, Object?> platformArgs = const <String, Object?>{},
+    ResidentCompilerFactory residentCompilerFactory = const ResidentCompilerFactory(),
+    TargetModel? targetModelOverride,
+    UrlTunneller? urlTunneller,
+    String? userIdentifier,
+  }) async {
+    final ExtensionPlatform? platform;
+    try {
+      platform = await _buildManager.platformForExtension(connection);
+    } on ToolExtensionException catch (e) {
+      throwToolExit(e.message);
+    }
+    return FlutterDevice.createDefault(
+      this,
+      buildInfo: platform == null
+          ? buildInfo
+          : buildInfo.copyWith(
+              dartDefines: addPlatformToDartDefines(buildInfo.dartDefines, platform),
+            ),
+      context: context,
+      installedPlatforms: platform == null
+          ? const <ExtensionPlatform>[]
+          : await _buildManager.getInstalledPlatforms(),
+      residentCompilerFactory: residentCompilerFactory,
+      targetModelOverride: targetModelOverride,
+      userIdentifier: userIdentifier,
+    );
+  }
 
   /// Resolves an [ApplicationPackage] for this device via
   /// [DeviceService.resolveApplication].

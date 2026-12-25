@@ -90,6 +90,7 @@ list(APPEND FLUTTER_TOOL_ENVIRONMENT
   "PROJECT_DIR=${projectDir.path}"
   "FLUTTER_TARGET=${context.mainPath}"
   "BUILD_MODE=${context.buildMode.cliName}"
+  "DART_DEFINES=${context.encodedDartDefines}"
 )
 ''');
 

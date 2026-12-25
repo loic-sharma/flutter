@@ -63,6 +63,10 @@ abstract base class BuildTarget {
 
   /// Executes the build target, returning an [ExtensionBuildResult] on success
   /// or throwing a [ToolExtensionException] on failure.
+  ///
+  /// If this runs `flutter assemble` in another process, it must forward
+  /// [ExtensionBuildContext.encodedDartDefines]. Otherwise, the application is
+  /// built without the Dart code of an out-of-tree embedder.
   Future<ExtensionBuildResult> build(ExtensionBuildContext context);
 }
 

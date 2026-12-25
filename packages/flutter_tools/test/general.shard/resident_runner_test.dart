@@ -1373,18 +1373,18 @@ flutter:
       wsAddress: testUri,
     );
     fs.file(fs.path.join('lib', 'main.dart')).createSync(recursive: true);
+    // The commands pass the same build info to the devices and to the runner.
+    flutterDevice.buildInfo = const BuildInfo(
+      BuildMode.debug,
+      '',
+      treeShakeIcons: false,
+      dartDefines: <String>['a', 'b'],
+      packageConfigPath: '.dart_tool/package_config.json',
+    );
     residentRunner = createHotRunner(
       <FlutterDevice>[flutterDevice],
       stayResident: false,
-      debuggingOptions: DebuggingOptions.enabled(
-        const BuildInfo(
-          BuildMode.debug,
-          '',
-          treeShakeIcons: false,
-          dartDefines: <String>['a', 'b'],
-          packageConfigPath: '.dart_tool/package_config.json',
-        ),
-      ),
+      debuggingOptions: DebuggingOptions.enabled(flutterDevice.buildInfo),
       target: 'main.dart',
       analytics: fakeAnalytics,
       toolContext: toolContext,

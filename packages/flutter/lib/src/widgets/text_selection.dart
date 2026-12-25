@@ -2501,23 +2501,21 @@ class TextSelectionGestureDetectorBuilder {
     // renderEditable.selection is invalid.
     final bool isShiftPressedValid =
         _isShiftPressed && renderEditable.selection?.baseOffset != null;
+    final bool isStylus =
+        kind == PointerDeviceKind.stylus || kind == PointerDeviceKind.invertedStylus;
+    if (isStylus &&
+        editableText.widget.stylusHandwritingEnabled &&
+        EmbeddingBase.instance.stylusHandwritingSupport ==
+            StylusHandwritingSupport.frameworkInitiated) {
+      Scribe.isFeatureAvailable().then((bool isAvailable) {
+        if (isAvailable) {
+          renderEditable.selectPosition(cause: SelectionChangedCause.stylusHandwriting);
+          Scribe.startStylusHandwriting();
+        }
+      });
+    }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        if (editableText.widget.stylusHandwritingEnabled) {
-          final bool stylusEnabled = switch (kind) {
-            PointerDeviceKind.stylus ||
-            PointerDeviceKind.invertedStylus => editableText.widget.stylusHandwritingEnabled,
-            _ => false,
-          };
-          if (stylusEnabled) {
-            Scribe.isFeatureAvailable().then((bool isAvailable) {
-              if (isAvailable) {
-                renderEditable.selectPosition(cause: SelectionChangedCause.stylusHandwriting);
-                Scribe.startStylusHandwriting();
-              }
-            });
-          }
-        }
       case TargetPlatform.fuchsia:
       case TargetPlatform.iOS:
         // On mobile platforms the selection is set on tap up.

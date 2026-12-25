@@ -12,7 +12,9 @@ import 'package:flutter_tools/src/base/config.dart';
 import 'package:flutter_tools/src/base/file_system.dart';
 import 'package:flutter_tools/src/base/logger.dart';
 import 'package:flutter_tools/src/base/platform.dart';
+import 'package:flutter_tools/src/build_info.dart' show encodeDartDefines;
 import 'package:flutter_tools/src/build_system/build_system.dart';
+import 'package:flutter_tools/src/build_system/embedding.dart';
 import 'package:flutter_tools/src/cache.dart';
 import 'package:flutter_tools/src/commands/assemble.dart';
 import 'package:flutter_tools/src/commands/build.dart';
@@ -489,12 +491,18 @@ ExtensionEntryPoint _createCapturingExtensionEntryPoint(SendPort capturePort) {
   };
 }
 
+final class _SecondaryEmbeddingService extends EmbeddingService {
+  @override
+  String get runtimePlatform => 'secondary';
+}
+
 ExtensionEntryPoint _createSecondaryCapturingExtensionEntryPoint(SendPort capturePort) {
   return (SendPort sendPort) {
     ToolExtensionEntryPoint.run(
       sendPort,
       <ToolExtensionService>[
         _SecondaryConfigService(),
+        _SecondaryEmbeddingService(),
         _CapturingBuildService(
           capturePort,
           assembleTargetNames: const <String>['secondary-capturing-assemble'],
@@ -1607,6 +1615,7 @@ void main() {
       addTearDown(manager.dispose);
 
       final recordedBuildDirs = <String>[];
+      final recordedInstalledPlatforms = <List<ExtensionPlatform>>[];
       final pendingTargetBuilds = <Future<void>>[];
       Future<void> runAssemble(
         List<String> targetNames, {
@@ -1619,6 +1628,7 @@ void main() {
               Environment environment,
             ) {
               recordedBuildDirs.add(environment.buildDir.path);
+              recordedInstalledPlatforms.add(installedPlatformsFromDefines(environment.defines));
               if (target is CompositeTarget) {
                 for (final Target dep in target.dependencies) {
                   pendingTargetBuilds.add(dep.build(environment));
@@ -1694,6 +1704,26 @@ void main() {
         ]),
       );
 
+      // Only builds with a target of an extension that provides a platform are for
+      // this platform, but all builds know which platforms are installed.
+      recordedInstalledPlatforms.clear();
+      capturedAssembleContexts.clear();
+      await runAssemble(<String>['capturing-assemble']);
+      await runAssemble(<String>['secondary-capturing-assemble']);
+      expect(
+        capturedAssembleContexts.map((ExtensionAssembleContext c) => c.dartDefines),
+        <Map<String, String>>[
+          <String, String>{},
+          <String, String>{'flutter.runtime_platform': 'secondary'},
+        ],
+      );
+      expect(
+        recordedInstalledPlatforms,
+        List<List<ExtensionPlatform>>.filled(2, <ExtensionPlatform>[
+          ExtensionPlatform(runtimePlatform: 'secondary'),
+        ]),
+      );
+
       // User-supplied -dExtensionConfigDefines=... is rejected as reserved.
       await expectLater(
         () => runAssemble(
@@ -1704,6 +1734,25 @@ void main() {
           ],
         ),
         throwsToolExit(message: '"ExtensionConfigDefines" is reserved by the Flutter tool'),
+      );
+      await expectLater(
+        () => runAssemble(
+          <String>['capturing-assemble'],
+          extraArgs: const <String>['-d', 'InstalledPlatforms=[]'],
+        ),
+        throwsToolExit(message: '"InstalledPlatforms" is reserved by the Flutter tool'),
+      );
+
+      // In-tree platforms do not use the define for out-of-tree embedders.
+      await expectLater(
+        () => runAssemble(
+          <String>['capturing-assemble'],
+          extraArgs: <String>[
+            '-d',
+            'DartDefines=${encodeDartDefines(<String>['flutter.runtime_platform=linux'])}',
+          ],
+        ),
+        throwsToolExit(message: '"flutter.runtime_platform" is set to "linux"'),
       );
 
       // Assemble RPC preserves the hashed Environment configuration (or empty map

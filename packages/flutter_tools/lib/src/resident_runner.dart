@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter_tools_core/flutter_tools_core.dart' show ExtensionPlatform;
 import 'package:meta/meta.dart';
 import 'package:package_config/package_config.dart';
 import 'package:process/process.dart';
@@ -33,6 +34,7 @@ import 'base/version.dart';
 import 'build_info.dart';
 import 'build_system/build_system.dart';
 import 'build_system/build_targets.dart';
+import 'build_system/embedding.dart';
 import 'build_system/tools/shader_compiler.dart';
 import 'bundle.dart';
 import 'cache.dart';
@@ -89,6 +91,7 @@ class FlutterDevice {
     required this.developmentShaderCompiler,
     required this.generator,
     required this.targetPlatform,
+    this.installedPlatforms = const <ExtensionPlatform>[],
     @visibleForTesting this.logFlushDelay = const Duration(milliseconds: 500),
     this.userIdentifier,
     @visibleForTesting this._vmServiceConnector = connectToVmService,
@@ -164,6 +167,7 @@ class FlutterDevice {
     Device device, {
     required BuildInfo buildInfo,
     required FlutterDeviceContext context,
+    List<ExtensionPlatform> installedPlatforms = const <ExtensionPlatform>[],
     ResidentCompilerFactory residentCompilerFactory = const ResidentCompilerFactory(),
     TargetModel? targetModelOverride,
     String? userIdentifier,
@@ -184,11 +188,16 @@ class FlutterDevice {
       buildInfo: buildInfo,
       context: context,
       developmentShaderCompiler: developmentShaderCompiler,
+      installedPlatforms: installedPlatforms,
       generator: generator,
       targetPlatform: targetPlatform,
       userIdentifier: userIdentifier,
     );
   }
+
+  /// The out-of-tree platforms that the application depends on, if this device has
+  /// one of them.
+  final List<ExtensionPlatform> installedPlatforms;
 
   final TargetPlatform targetPlatform;
   final Device? device;
@@ -1301,11 +1310,18 @@ abstract class ResidentRunner extends ResidentHandlers {
     projectDir: fileSystem.directory(projectRootPath),
     packageConfigPath: debuggingOptions.buildInfo.packageConfigPath,
     generateDartPluginRegistry: generateDartPluginRegistry,
-    defines: <String, String>{
-      // Needed for Dart plugin registry generation.
-      kTargetFile: mainPath,
-      kBuildMode: debuggingOptions.buildInfo.mode.cliName,
-    },
+    defines: addPlatformsToDefines(
+      <String, String>{
+        // Needed for Dart plugin registry generation.
+        kTargetFile: mainPath,
+        kBuildMode: debuggingOptions.buildInfo.mode.cliName,
+      },
+      // Devices can have different platforms, for example with `flutter run -d all`.
+      active: null,
+      installed: <ExtensionPlatform>{
+        for (final FlutterDevice device in flutterDevices) ...device.installedPlatforms,
+      }.toList(),
+    ),
   );
 
   Environment get environment => _environment;
@@ -1502,6 +1518,15 @@ abstract class ResidentRunner extends ResidentHandlers {
     if (_dillOutputPath != null) {
       return;
     }
+    final dartDefines = <String>{
+      for (final FlutterDevice device in flutterDevices)
+        encodeDartDefines(device.buildInfo.dartDefines),
+    };
+    if (dartDefines.length > 1) {
+      // The devices compile different applications to the same output file, so it
+      // is not known which of them it contains.
+      return;
+    }
     logger.printTrace('Caching compiled dill');
     final ResidentRunnerContext(:Config config, :FileSystem fs) = context;
     final File outputDill = fs.file(dillOutputPath);
@@ -1511,7 +1536,7 @@ abstract class ResidentRunner extends ResidentHandlers {
       final BuildInfo buildInfo = debuggingOptions.buildInfo;
       final String copyPath = getDefaultCachedKernelPath(
         trackWidgetCreation: trackWidgetCreation,
-        dartDefines: buildInfo.dartDefines,
+        dartDefines: firstDevice?.buildInfo.dartDefines ?? buildInfo.dartDefines,
         // Must match the options the resident compiler uses to compute the
         // path it initializes from.
         extraFrontEndOptions:

@@ -4,6 +4,7 @@
 
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
+import 'package:flutter_tools_core/flutter_tools_core.dart' show kRuntimePlatformDefine;
 import 'package:meta/meta.dart';
 import 'package:package_config/package_config_types.dart';
 import 'package:unified_analytics/unified_analytics.dart';
@@ -775,6 +776,8 @@ abstract class FlutterCommand<C extends FlutterCommandContext> extends Command<v
         dartDefines.add('$define=$value');
       }
     }
+    // This is set later, when the embedder of the build is known.
+    _ensureReservedDartDefineIsUnset(kRuntimePlatformDefine, dartDefines);
     _addFlutterVersionToDartDefines(_flutterVersion, dartDefines);
     _addFeatureFlagsToDartDefines(dartDefines);
 

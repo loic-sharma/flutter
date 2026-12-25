@@ -11,6 +11,7 @@ import 'package:path/path.dart' as path;
 
 import '../run_command.dart';
 import '../utils.dart';
+import 'run_embedding_tree_shaking_tests.dart';
 import 'run_test_harness_tests.dart';
 
 Future<void> frameworkTestsRunner() async {
@@ -243,6 +244,7 @@ Future<void> frameworkTestsRunner() async {
       '${green}Running slow package tests$reset for directories other than packages/flutter',
     );
     await runTracingTests();
+    await runEmbeddingTreeShakingTests();
     await runFixTests('flutter');
     await runFixTests('flutter_test');
     await runFixTests('integration_test');

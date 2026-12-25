@@ -39,6 +39,7 @@ import 'package:flutter_tools/src/template.dart';
 import 'package:flutter_tools/src/version.dart';
 import 'package:flutter_tools/src/vmservice.dart';
 import 'package:flutter_tools/src/windows/visual_studio.dart';
+import 'package:flutter_tools_core/flutter_tools_core.dart' show ExtensionPlatform;
 import 'package:package_config/package_config.dart';
 import 'package:process/process.dart';
 import 'package:test/fake.dart';
@@ -438,6 +439,12 @@ class ThrowingForwardingFileSystem extends ForwardingFileSystem {
 }
 
 class FakeFlutterDevice extends Fake implements FlutterDevice {
+  @override
+  BuildInfo buildInfo = BuildInfo.debug;
+
+  @override
+  List<ExtensionPlatform> get installedPlatforms => const <ExtensionPlatform>[];
+
   FakeVmServiceHost? Function()? vmServiceHost;
   Uri? testUri;
   UpdateFSReport report = UpdateFSReport(success: true, invalidatedSourcesCount: 1);

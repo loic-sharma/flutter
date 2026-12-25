@@ -12,6 +12,7 @@ import 'package:meta/meta.dart';
 import '../base/logger.dart';
 import '../features.dart';
 import 'extension_discovery.dart';
+import 'extension_embedding_manager.dart';
 import 'extension_manager.dart';
 
 /// Parses a list of `KEY=VALUE` [dartDefines] strings into a map, splitting
@@ -43,6 +44,11 @@ base class ExtensionBuildManager {
   final ExtensionManager _extensionManager;
   final FeatureFlags _featureFlags;
   final Logger _logger;
+
+  late final _embeddingManager = ExtensionEmbeddingManager(
+    extensionManager: _extensionManager,
+    logger: _logger,
+  );
 
   List<ExtensionBuildTarget>? _cachedBuildTargets;
   List<ExtensionAssembleTarget>? _cachedAssembleTargets;
@@ -194,18 +200,15 @@ base class ExtensionBuildManager {
     return targets;
   }
 
-  /// Resolves extension-owned `flutter config` values for all extensions owning
-  /// [targetNames] or their transitive extension target dependencies, keyed by
-  /// extension name.
-  Future<Map<String, Map<String, Object?>>> getAssembleConfigurations(
-    Iterable<String> targetNames,
-  ) async {
+  /// Returns the extensions that own [targetNames] or their transitive extension
+  /// target dependencies.
+  Future<Set<ExtensionConnection>> _reachableExtensions(Iterable<String> targetNames) async {
     final List<ExtensionAssembleTarget> targets = await getAssembleTargets();
     final targetsByName = <String, ExtensionAssembleTarget>{
       for (final target in targets) target.name: target,
     };
     final visitedTargets = <String>{};
-    final connectionsByName = <String, ExtensionConnection>{};
+    final reachable = <ExtensionConnection>{};
     void visit(String targetName) {
       if (!visitedTargets.add(targetName)) {
         return;
@@ -215,12 +218,86 @@ base class ExtensionBuildManager {
         return;
       }
       if (_assembleTargetToConnection[targetName] case final connection?) {
-        connectionsByName[connection.extensionName] = connection;
+        reachable.add(connection);
       }
       target.dependencies.forEach(visit);
     }
 
     targetNames.forEach(visit);
+    return reachable;
+  }
+
+  /// Returns the out-of-tree platforms that the application depends on.
+  ///
+  /// `flutter assemble` adds these to the Dart plugin registrant even if it builds
+  /// for an in-tree platform. All platforms share that file, and `flutter run -d
+  /// all` builds for several of them at the same time.
+  Future<List<ExtensionPlatform>> getInstalledPlatforms() async {
+    if (!_featureFlags.isToolExtensionsEnabled) {
+      return const <ExtensionPlatform>[];
+    }
+    try {
+      return await _embeddingManager.installedPlatforms();
+    } on Object catch (error) {
+      // This must not break builds for in-tree platforms. Builds that need an
+      // out-of-tree platform report the error when they look it up.
+      _logger.printTrace('Failed to get the installed platforms: $error');
+      return const <ExtensionPlatform>[];
+    }
+  }
+
+  /// Returns the out-of-tree platform of a `flutter assemble` build, or null if the
+  /// build is for an in-tree platform.
+  ///
+  /// The platform comes from the extensions that own [targetNames] and their
+  /// dependencies, and from [runtimePlatform]. The latter is the value of
+  /// [kRuntimePlatformDefine] if this build was started by another build, for
+  /// example when an extension runs a native build that runs `flutter assemble`
+  /// with a built-in target.
+  ///
+  /// Throws a [ToolExtensionException] if these do not agree on one platform.
+  Future<ExtensionPlatform?> resolveAssemblePlatform({
+    required Iterable<String> targetNames,
+    required String? runtimePlatform,
+  }) async {
+    final platforms = <ExtensionPlatform>{};
+    if (runtimePlatform != null) {
+      platforms.add(await _embeddingManager.platformForName(runtimePlatform));
+    }
+    if (targetNames.isNotEmpty) {
+      for (final ExtensionConnection connection in await _reachableExtensions(targetNames)) {
+        if (await platformForExtension(connection) case final platform?) {
+          platforms.add(platform);
+        }
+      }
+    }
+    if (platforms.length > 1) {
+      final names = <String>[
+        for (final ExtensionPlatform platform in platforms) '"${platform.runtimePlatform}"',
+      ]..sort();
+      throw ToolExtensionException(
+        'A build can only be for one platform, but this one is for ${names.join(' and ')}. '
+        'Build each platform separately.',
+      );
+    }
+    return platforms.firstOrNull;
+  }
+
+  /// Returns the out-of-tree platform that the extension behind [connection]
+  /// provides, or null if it provides none.
+  Future<ExtensionPlatform?> platformForExtension(ExtensionConnection connection) =>
+      _embeddingManager.platformForExtension(connection);
+
+  /// Resolves extension-owned `flutter config` values for all extensions owning
+  /// [targetNames] or their transitive extension target dependencies, keyed by
+  /// extension name.
+  Future<Map<String, Map<String, Object?>>> getAssembleConfigurations(
+    Iterable<String> targetNames,
+  ) async {
+    final connectionsByName = <String, ExtensionConnection>{
+      for (final ExtensionConnection connection in await _reachableExtensions(targetNames))
+        connection.extensionName: connection,
+    };
     final configs = <String, Map<String, Object?>>{};
     for (final MapEntry(key: String extensionName, value: ExtensionConnection connection)
         in connectionsByName.entries) {
@@ -239,7 +316,8 @@ base class ExtensionBuildManager {
   ///
   /// The owning extension's live `flutter config` snapshot is resolved by this
   /// manager and populated on the outgoing RPC payload; callers must leave
-  /// [ExtensionBuildContext.configuration] empty.
+  /// [ExtensionBuildContext.configuration] empty. If the extension provides a
+  /// platform, [kRuntimePlatformDefine] is added as well.
   Future<ExtensionBuildResult> build({
     required ExtensionBuildContext context,
     required String targetName,
@@ -264,6 +342,14 @@ base class ExtensionBuildManager {
     final Map<String, Object?> contextParams = context.toMap();
     if (resolvedConfiguration.isNotEmpty) {
       contextParams[ExtensionBuildContext.configurationKey] = resolvedConfiguration;
+    }
+    // The extension forwards the Dart defines to the builds that it starts, which
+    // use this one to select the same platform.
+    if (await platformForExtension(connection) case final platform?) {
+      contextParams[ExtensionBuildContext.dartDefinesKey] = <String, String>{
+        ...context.dartDefines,
+        kRuntimePlatformDefine: platform.runtimePlatform,
+      };
     }
     final Object? result = await _sendTargetRpc(
       connection: connection,

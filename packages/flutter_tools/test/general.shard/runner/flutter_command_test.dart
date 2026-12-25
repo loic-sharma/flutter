@@ -35,6 +35,7 @@ import 'package:flutter_tools/src/runner/flutter_command.dart';
 import 'package:flutter_tools/src/version.dart';
 import 'package:flutter_tools/src/web/devfs_config.dart' show WebDevServerConfig;
 import 'package:flutter_tools/src/web/web_options.dart';
+import 'package:flutter_tools_core/flutter_tools_core.dart' show kRuntimePlatformDefine;
 import 'package:test/fake.dart';
 import 'package:unified_analytics/testing.dart';
 import 'package:unified_analytics/unified_analytics.dart';
@@ -1597,6 +1598,26 @@ flutter:
         runner.run(<String>['run', '--dart-define=$kAppFlavor=AlreadySet', '--no-pub', '--no-hot']),
         throwsToolExit(
           message: '$kAppFlavor is used by the framework and cannot be set using --dart-define',
+        ),
+      );
+    });
+
+    test('tool exits when $kRuntimePlatformDefine is set in --dart-define', () async {
+      final fs = MemoryFileSystem.test();
+      fs.file('lib/main.dart').createSync(recursive: true);
+      fs.file('pubspec.yaml').createSync();
+      final toolContext = FakeToolContext(fs: fs, processManager: FakeProcessManager.empty());
+      final CommandRunner<void> runner = _createValidationRunner(toolContext);
+      await expectLater(
+        runner.run(<String>[
+          'run',
+          '--dart-define=$kRuntimePlatformDefine=tizen',
+          '--no-pub',
+          '--no-hot',
+        ]),
+        throwsToolExit(
+          message:
+              '$kRuntimePlatformDefine is used by the framework and cannot be set using --dart-define',
         ),
       );
     });

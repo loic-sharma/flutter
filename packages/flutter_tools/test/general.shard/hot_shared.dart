@@ -13,6 +13,7 @@ import 'package:flutter_tools/src/device.dart';
 import 'package:flutter_tools/src/resident_runner.dart';
 import 'package:flutter_tools/src/run_hot.dart';
 import 'package:flutter_tools/src/vmservice.dart';
+import 'package:flutter_tools_core/flutter_tools_core.dart' show ExtensionPlatform;
 import 'package:package_config/package_config.dart';
 import 'package:test/fake.dart';
 import 'package:vm_service/vm_service.dart' as vm_service;
@@ -107,6 +108,12 @@ class FakeDartDevelopmentService extends Fake implements DartDevelopmentService 
 
 class FakeFlutterDevice extends Fake implements FlutterDevice {
   FakeFlutterDevice(this.device);
+
+  @override
+  BuildInfo get buildInfo => BuildInfo.debug;
+
+  @override
+  List<ExtensionPlatform> get installedPlatforms => const <ExtensionPlatform>[];
 
   bool stoppedEchoingDeviceLog = false;
   late Future<UpdateFSReport> Function() updateDevFSReportCallback;

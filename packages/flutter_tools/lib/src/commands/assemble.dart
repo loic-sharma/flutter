@@ -4,7 +4,7 @@
 
 import 'package:args/args.dart';
 import 'package:flutter_tools_core/flutter_tools_core.dart'
-    show ExtensionAssembleTarget, ToolExtensionException;
+    show ExtensionAssembleTarget, ExtensionPlatform, ToolExtensionException, kRuntimePlatformDefine;
 import 'package:meta/meta.dart';
 import 'package:process/process.dart';
 import 'package:unified_analytics/unified_analytics.dart';
@@ -19,6 +19,7 @@ import '../base/process.dart';
 import '../build_info.dart';
 import '../build_system/build_system.dart';
 import '../build_system/depfile.dart';
+import '../build_system/embedding.dart';
 import '../build_system/targets/android.dart';
 import '../build_system/targets/assets.dart';
 import '../build_system/targets/common.dart';
@@ -349,17 +350,23 @@ class AssembleCommand extends FlutterCommand<AssembleCommandContext> {
       ...getValue(_define),
       ...decodedDefines,
     ]);
-    if (defines.containsKey(kExtensionConfigDefines)) {
-      throwToolExit(
-        '"$kExtensionConfigDefines" is reserved by the Flutter tool and cannot be set via '
-        '--define.',
-      );
+    for (final reserved in const <String>[kInstalledPlatforms, kExtensionConfigDefines]) {
+      if (defines.containsKey(reserved)) {
+        throwToolExit(
+          '"$reserved" is reserved by the Flutter tool and cannot be set via '
+          '--define.',
+        );
+      }
     }
     return defines;
   }
 
   /// The environmental configuration for a build invocation.
-  Environment _createEnvironment({Map<String, String> extraDefines = const <String, String>{}}) {
+  Environment _createEnvironment({
+    ExtensionPlatform? activePlatform,
+    List<ExtensionPlatform> installedPlatforms = const <ExtensionPlatform>[],
+    Map<String, String> extraDefines = const <String, String>{},
+  }) {
     final AssembleCommandContext(
       :Artifacts artifacts,
       :Cache cache,
@@ -385,7 +392,11 @@ class AssembleCommand extends FlutterCommand<AssembleCommandContext> {
       buildDir: project.directory.childDirectory('.dart_tool').childDirectory('flutter_build'),
       projectDir: project.directory,
       packageConfigPath: packageConfigPath(),
-      defines: <String, String>{..._cliDefines, ...extraDefines},
+      defines: addPlatformsToDefines(
+        <String, String>{..._cliDefines, ...extraDefines},
+        active: activePlatform,
+        installed: installedPlatforms,
+      ),
       inputs: _parseDefines(getValue(_input)),
       cacheDir: cache.getRoot(),
       flutterRootDir: fs.directory(cache.flutterRoot),
@@ -442,6 +453,23 @@ class AssembleCommand extends FlutterCommand<AssembleCommandContext> {
     return results;
   }
 
+  /// Returns the out-of-tree platform that this build is for, if any.
+  Future<ExtensionPlatform?> _resolvePlatform(
+    ExtensionBuildManager extensionBuildManager,
+    Iterable<String> extensionTargetNames,
+  ) async {
+    final String? runtimePlatform = parseExtensionDartDefines(
+      decodeDartDefines(_cliDefines, kDartDefines),
+    )[kRuntimePlatformDefine];
+    if (runtimePlatform == null && extensionTargetNames.isEmpty) {
+      return null;
+    }
+    return extensionBuildManager.resolveAssemblePlatform(
+      runtimePlatform: runtimePlatform,
+      targetNames: extensionTargetNames,
+    );
+  }
+
   @override
   Future<FlutterCommandResult> runCommand() async {
     final AssembleCommandContext(
@@ -471,7 +499,17 @@ class AssembleCommand extends FlutterCommand<AssembleCommandContext> {
         );
       }
     }
-    final Environment environment = _createEnvironment(extraDefines: extensionDefines);
+    final ExtensionPlatform? activePlatform;
+    try {
+      activePlatform = await _resolvePlatform(extensionBuildManager, extensionTargetNames);
+    } on ToolExtensionException catch (e) {
+      throwToolExit(e.message);
+    }
+    final Environment environment = _createEnvironment(
+      activePlatform: activePlatform,
+      installedPlatforms: await extensionBuildManager.getInstalledPlatforms(),
+      extraDefines: extensionDefines,
+    );
     final nonDeferredTargets = <Target>[];
     final List<Target> deferredTargets = <AndroidAotDeferredComponentsBundle>[];
     for (final target in targets) {

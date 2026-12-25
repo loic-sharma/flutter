@@ -8,8 +8,11 @@ import 'package:flutter_tools/src/base/file_system.dart';
 import 'package:flutter_tools/src/base/logger.dart';
 import 'package:flutter_tools/src/build_info.dart';
 import 'package:flutter_tools/src/build_system/build_system.dart';
+import 'package:flutter_tools/src/build_system/embedding.dart';
 import 'package:flutter_tools/src/build_system/targets/dart_plugin_registrant.dart';
 import 'package:flutter_tools/src/project.dart';
+import 'package:flutter_tools_core/flutter_tools_core.dart'
+    show ExtensionEmbedding, ExtensionPlatform;
 
 import '../../../src/common.dart';
 import '../../../src/fake_process_manager.dart';
@@ -153,6 +156,145 @@ name: path_provider_example
           .childDirectory('flutter_build')
           .childFile('dart_plugin_registrant.dart');
       expect(generatedMain.existsSync(), isFalse);
+    });
+
+    group('with out-of-tree embedders', () {
+      late Directory projectDir;
+      final tizen = ExtensionPlatform(
+        runtimePlatform: 'tizen',
+        embedding: ExtensionEmbedding(
+          className: 'TizenEmbedding',
+          library: 'package:flutter_tizen/embedder.dart',
+        ),
+      );
+      final webos = ExtensionPlatform(
+        runtimePlatform: 'webos',
+        embedding: ExtensionEmbedding(
+          className: 'WebosEmbedding',
+          library: 'package:flutter_webos/embedder.dart',
+        ),
+      );
+
+      Environment createEnvironment({
+        ExtensionPlatform? active,
+        required List<ExtensionPlatform> installed,
+      }) => Environment.test(
+        fileSystem.currentDirectory,
+        projectDir: projectDir,
+        artifacts: Artifacts.test(),
+        featureFlags: TestFeatureFlags(),
+        fileSystem: fileSystem,
+        logger: BufferLogger.test(),
+        processManager: FakeProcessManager.any(),
+        defines: addPlatformsToDefines(
+          <String, String>{
+            kTargetFile: projectDir.childDirectory('lib').childFile('main.dart').absolute.path,
+          },
+          active: active,
+          installed: installed,
+        ),
+        generateDartPluginRegistry: true,
+      );
+
+      void writeProject(Map<String, String> packages, {String pubspec = _kSamplePubspecFile}) {
+        projectDir = fileSystem.directory('project')..createSync();
+        writePackageConfigFiles(
+          directory: projectDir,
+          mainLibName: 'path_provider_example',
+          packages: packages,
+          languageVersions: <String, String>{'path_provider_example': '2.12'},
+        );
+        projectDir.childFile('pubspec.yaml').writeAsStringSync(pubspec);
+        projectDir.childDirectory('lib').childFile('main.dart').createSync(recursive: true);
+        fileSystem.currentDirectory.childDirectory('path_provider_linux').childFile('pubspec.yaml')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(_kSamplePluginPubspec);
+      }
+
+      File registrant() => projectDir
+          .childDirectory('.dart_tool')
+          .childDirectory('flutter_build')
+          .childFile('dart_plugin_registrant.dart');
+
+      test('installs the active embedding before it registers plugins', () async {
+        writeProject(<String, String>{
+          'path_provider_linux': '/path_provider_linux',
+          'flutter_tizen': '/flutter_tizen',
+          'flutter_webos': '/flutter_webos',
+        });
+        final target = DartPluginRegistrantTarget.test(
+          FlutterProject.fromDirectoryTest(projectDir),
+        );
+        final installed = <ExtensionPlatform>[
+          // This one has no Dart code.
+          ExtensionPlatform(runtimePlatform: 'steamos'),
+          tizen,
+          webos,
+        ];
+
+        await target.build(createEnvironment(active: tizen, installed: installed));
+        final String content = registrant().readAsStringSync();
+        expect(
+          content,
+          contains(
+            "import 'package:flutter/widgets.dart' as flutter_widgets show PlatformEmbedding;\n"
+            "import 'package:flutter_tizen/embedder.dart' as tizen_embedding show TizenEmbedding;\n"
+            "import 'package:flutter_webos/embedder.dart' as webos_embedding show WebosEmbedding;\n",
+          ),
+        );
+        expect(
+          content,
+          contains('''
+  static void register() {
+    // This must be a constant, so that the compiler can remove other embedders.
+    const bool is_tizen =
+        String.fromEnvironment('flutter.runtime_platform') == 'tizen';
+    if (is_tizen) {
+      flutter_widgets.PlatformEmbedding.install(const tizen_embedding.TizenEmbedding());
+    }
+    // This must be a constant, so that the compiler can remove other embedders.
+    const bool is_webos =
+        String.fromEnvironment('flutter.runtime_platform') == 'webos';
+    if (is_webos) {
+      flutter_widgets.PlatformEmbedding.install(const webos_embedding.WebosEmbedding());
+    }
+    if (Platform.isAndroid) {
+'''),
+        );
+        expect(content, contains('path_provider_linux.PathProviderLinux.registerWith();'));
+        expect(content, isNot(contains('steamos')));
+
+        // Builds for different platforms can run at the same time, so they must
+        // generate the same file.
+        for (final active in <ExtensionPlatform?>[webos, null]) {
+          registrant().deleteSync();
+          await target.build(createEnvironment(active: active, installed: installed));
+          expect(registrant().readAsStringSync(), content);
+        }
+      });
+
+      test('generates the file even if there are no Dart plugins', () async {
+        writeProject(<String, String>{
+          'flutter_tizen': '/flutter_tizen',
+        }, pubspec: 'name: path_provider_example\n');
+        await DartPluginRegistrantTarget.test(FlutterProject.fromDirectoryTest(projectDir))
+            .build(createEnvironment(installed: <ExtensionPlatform>[tizen]));
+        expect(registrant().existsSync(), isTrue);
+      });
+
+      test('exits if the package of the embedding is not a dependency', () async {
+        writeProject(<String, String>{}, pubspec: 'name: path_provider_example\n');
+        final target = DartPluginRegistrantTarget.test(
+          FlutterProject.fromDirectoryTest(projectDir),
+        );
+        await expectLater(
+          target.build(createEnvironment(active: tizen, installed: <ExtensionPlatform>[tizen])),
+          throwsToolExit(message: 'needs "package:flutter_tizen/embedder.dart"'),
+        );
+        // Builds for other platforms ignore it.
+        await target.build(createEnvironment(installed: <ExtensionPlatform>[tizen]));
+        expect(registrant().existsSync(), isFalse);
+      });
     });
 
     test('regenerates dart_plugin_registrant.dart', () async {

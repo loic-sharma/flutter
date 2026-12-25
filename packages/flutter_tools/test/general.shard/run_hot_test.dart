@@ -14,6 +14,7 @@ import 'package:flutter_tools/src/devfs.dart';
 import 'package:flutter_tools/src/device.dart';
 import 'package:flutter_tools/src/resident_runner.dart';
 import 'package:flutter_tools/src/run_hot.dart';
+import 'package:flutter_tools_core/flutter_tools_core.dart' show ExtensionPlatform;
 import 'package:test/fake.dart';
 import 'package:unified_analytics/unified_analytics.dart';
 import 'package:vm_service/vm_service.dart' as vm_service;
@@ -323,6 +324,12 @@ class _TrackedDevFS extends FakeDevFs {
 
 class _FakeFlutterDevice extends Fake implements FlutterDevice {
   @override
+  BuildInfo get buildInfo => BuildInfo.debug;
+
+  @override
+  List<ExtensionPlatform> get installedPlatforms => const <ExtensionPlatform>[];
+
+  @override
   final DevFS? devFS = _FakeDevFS();
 
   @override
@@ -334,6 +341,12 @@ class _FakeFlutterDevice extends Fake implements FlutterDevice {
 
 class _FakeHotCompatibleFlutterDevice extends Fake implements FlutterDevice {
   _FakeHotCompatibleFlutterDevice(this.device);
+
+  @override
+  BuildInfo get buildInfo => BuildInfo.debug;
+
+  @override
+  List<ExtensionPlatform> get installedPlatforms => const <ExtensionPlatform>[];
 
   @override
   final Device device;

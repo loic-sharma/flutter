@@ -2,17 +2,22 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'package:flutter_tools_core/flutter_tools_core.dart'
+    show ExtensionPlatform, kRuntimePlatformDefine;
 import 'package:meta/meta.dart';
 import 'package:package_config/package_config.dart';
 
+import '../../base/common.dart';
 import '../../base/file_system.dart';
 import '../../base/template.dart';
 import '../../build_info.dart';
 import '../../dart/package_map.dart';
+import '../../experimental/extension_build_manager.dart' show parseExtensionDartDefines;
 import '../../flutter_plugins.dart';
 import '../../isolated/mustache_template.dart';
 import '../../project.dart';
 import '../build_system.dart';
+import '../embedding.dart';
 
 /// Generates a new `./dart_tool/flutter_build/dart_plugin_registrant.dart`
 /// based on the current dependency map in `pubspec.lock`.
@@ -46,6 +51,24 @@ class DartPluginRegistrantTarget extends Target {
     final String targetFilePath =
         environment.defines[kTargetFile] ?? environment.fileSystem.path.join('lib', 'main.dart');
     final File mainFile = environment.fileSystem.file(targetFilePath);
+    final String? activePlatform = parseExtensionDartDefines(
+      decodeDartDefines(environment.defines, kDartDefines),
+    )[kRuntimePlatformDefine];
+    final platforms = <ExtensionPlatform>[];
+    for (final ExtensionPlatform platform in installedPlatformsFromDefines(environment.defines)) {
+      final String? library = platform.embedding?.library;
+      if (library == null) {
+        continue;
+      }
+      if (packageConfig.resolve(Uri.parse(library)) != null) {
+        platforms.add(platform);
+      } else if (platform.runtimePlatform == activePlatform) {
+        throwToolExit(
+          'The platform "${platform.runtimePlatform}" needs "$library", but this package is not a '
+          'dependency of the application. Add it to the dependencies in pubspec.yaml.',
+        );
+      }
+    }
 
     await generateMainDartWithPluginRegistrant(
       project,
@@ -54,6 +77,7 @@ class DartPluginRegistrantTarget extends Target {
       flutterRoot: environment.flutterRootDir.path,
       logger: environment.logger,
       templateRenderer: templateRenderer,
+      platforms: platforms,
     );
   }
 

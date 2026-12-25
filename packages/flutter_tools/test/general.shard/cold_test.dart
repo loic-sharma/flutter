@@ -22,6 +22,7 @@ import 'package:flutter_tools/src/resident_runner.dart';
 import 'package:flutter_tools/src/run_cold.dart';
 import 'package:flutter_tools/src/tracing.dart';
 import 'package:flutter_tools/src/vmservice.dart';
+import 'package:flutter_tools_core/flutter_tools_core.dart' show ExtensionPlatform;
 import 'package:test/fake.dart';
 import 'package:vm_service/vm_service.dart';
 
@@ -256,6 +257,12 @@ void main() {
 
 class FakeFlutterDevice extends Fake implements FlutterDevice {
   FakeFlutterDevice(this.device);
+
+  @override
+  BuildInfo get buildInfo => BuildInfo.debug;
+
+  @override
+  List<ExtensionPlatform> get installedPlatforms => const <ExtensionPlatform>[];
 
   @override
   Future<Uri>? get vmServiceUri => null;

@@ -42,6 +42,7 @@ import 'accessibility_evaluations.dart';
 import 'accessibility_inspector.dart';
 import 'app.dart';
 import 'debug.dart';
+import 'embedding.dart';
 import 'focus_manager.dart';
 import 'framework.dart';
 import 'platform_menu_bar.dart';
@@ -496,7 +497,7 @@ mixin WidgetsBinding
       FlutterErrorDetails.propertiesTransformers.add(debugTransformDebugCreator);
       return true;
     }());
-    platformMenuDelegate = DefaultPlatformMenuDelegate();
+    platformMenuDelegate = PlatformEmbedding.hooks.createPlatformMenuDelegate();
     _windowingOwner = createWindowingOwner();
   }
 
@@ -914,8 +915,9 @@ mixin WidgetsBinding
   /// A delegate that communicates with a platform plugin for serializing and
   /// managing platform-rendered menu bars created by [PlatformMenuBar].
   ///
-  /// This is set by default to a [DefaultPlatformMenuDelegate] instance in
-  /// [initInstances].
+  /// This is initialized in [initInstances] to the delegate provided by the
+  /// embedder's [PlatformEmbedding], or to a [DefaultPlatformMenuDelegate] if
+  /// the embedder does not provide one.
   late PlatformMenuDelegate platformMenuDelegate;
 
   final List<WidgetsBindingObserver> _observers = <WidgetsBindingObserver>[];

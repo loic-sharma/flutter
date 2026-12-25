@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'package:flutter_tools_core/flutter_tools_core.dart'
+    show ExtensionPlatform, kRuntimePlatformDefine;
 import 'package:meta/meta.dart';
 import 'package:package_config/package_config.dart';
 import 'package:path/path.dart' as path; // flutter_ignore: package_path_import
@@ -916,6 +918,12 @@ const _dartPluginRegistryForNonWebTemplate =
 // @dart = {{dartLanguageVersion}}
 
 import 'dart:io'; // flutter_ignore: dart_io_import.
+{{#hasEmbeddings}}
+import 'package:flutter/widgets.dart' as flutter_widgets show PlatformEmbedding;
+{{/hasEmbeddings}}
+{{#embeddings}}
+import '{{library}}' as {{runtimePlatform}}_embedding show {{className}};
+{{/embeddings}}
 {{#android}}
 import 'package:{{pluginName}}/{{dartFileName}}' as {{pluginName}};
 {{/android}}
@@ -937,6 +945,14 @@ class _PluginRegistrant {
 
   @pragma('vm:entry-point')
   static void register() {
+    {{#embeddings}}
+    // This must be a constant, so that the compiler can remove other embedders.
+    const bool is_{{runtimePlatform}} =
+        String.fromEnvironment('$kRuntimePlatformDefine') == '{{runtimePlatform}}';
+    if (is_{{runtimePlatform}}) {
+      flutter_widgets.PlatformEmbedding.install(const {{runtimePlatform}}_embedding.{{className}}());
+    }
+    {{/embeddings}}
     if (Platform.isAndroid) {
       {{#android}}
 $_dartPluginRegisterWith
@@ -2129,6 +2145,11 @@ bool _hasPluginInlineDartImpl(Plugin plugin, String platformKey) {
 /// The new entrypoint adds the `_PluginRegistrant` class and writes the file to
 /// `newMainDart` at [FlutterProject.dartPluginRegistrant].
 ///
+/// The generated code installs the [ExtensionPlatform.embedding] of the one of the
+/// out-of-tree [platforms] that is selected by [kRuntimePlatformDefine], if any,
+/// before it registers any plugins. If any of them has one, the file is generated
+/// even if there are no Dart plugins.
+///
 /// [mainFile] is the main entrypoint file, for example: `/<app>/lib/main.dart`.
 ///
 /// A successful run will create a new generate_main.dart file or update the existing file.
@@ -2142,6 +2163,7 @@ Future<void> generateMainDartWithPluginRegistrant(
   required String flutterRoot,
   required Logger logger,
   required TemplateRenderer templateRenderer,
+  List<ExtensionPlatform> platforms = const <ExtensionPlatform>[],
 }) async {
   final List<Plugin> plugins = await findPlugins(rootProject, logger: logger);
   final List<PluginInterfaceResolution> resolutions = resolvePlatformImplementation(
@@ -2154,8 +2176,15 @@ Future<void> generateMainDartWithPluginRegistrant(
     packageConfig.packageOf(mainFile.absolute.uri),
     flutterRoot,
   );
+  final embeddings = <Map<String, Object?>>[
+    for (final ExtensionPlatform platform in platforms)
+      if (platform.embedding case final embedding?)
+        <String, Object?>{...embedding.toMap(), 'runtimePlatform': platform.runtimePlatform},
+  ];
   final templateContext = <String, Object>{
     'dartLanguageVersion': entrypointVersion.toString(),
+    'hasEmbeddings': embeddings.isNotEmpty,
+    'embeddings': embeddings,
     AndroidPlugin.kConfigKey: <Object?>[],
     IOSPlugin.kConfigKey: <Object?>[],
     LinuxPlugin.kConfigKey: <Object?>[],
@@ -2163,7 +2192,7 @@ Future<void> generateMainDartWithPluginRegistrant(
     WindowsPlugin.kConfigKey: <Object?>[],
   };
   final File newMainDart = rootProject.dartPluginRegistrant;
-  if (resolutions.isEmpty) {
+  if (resolutions.isEmpty && embeddings.isEmpty) {
     try {
       if (newMainDart.existsSync()) {
         await newMainDart.delete();
