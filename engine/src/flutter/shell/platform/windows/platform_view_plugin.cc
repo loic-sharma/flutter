@@ -58,8 +58,52 @@ void PlatformViewPlugin::DisposeAllPlatformViews() {
   }
 }
 
+const char* PlatformViewPlugin::GetUnsupportedReason() const {
+  if (!engine_) {
+    return "Platform views are not supported.";
+  }
+  if (!engine_->has_merged_threads()) {
+    return "Platform views require merged platform and UI threads.";
+  }
+  FlutterWindowsView* view = engine_->view(kImplicitViewId);
+  if (!view || !view->SupportsPlatformViews()) {
+    return "Platform views require a view that uses DirectComposition.";
+  }
+  return nullptr;
+}
+
+void PlatformViewPlugin::OnPlatformViewFocusChanged(PlatformViewId id,
+                                                    bool focused) {
+  FlutterWindowsView* view = engine_ ? engine_->view(kImplicitViewId) : nullptr;
+  if (!view || !platform_views_->contains(id)) {
+    return;
+  }
+  if (focused) {
+    // The notification can be late. Ignore it if focus has moved since.
+    if (view->IsChildWindowFocused()) {
+      focused_platform_view_ = id;
+      SendPlatformViewFocused(id);
+    }
+    return;
+  }
+  if (focused_platform_view_ == id && !view->IsChildWindowFocused()) {
+    focused_platform_view_ = std::nullopt;
+  }
+  view->OnChildWindowLostFocus();
+}
+
+bool PlatformViewPlugin::HasFocusedPlatformView() const {
+  FlutterWindowsView* view = engine_ ? engine_->view(kImplicitViewId) : nullptr;
+  return view && focused_platform_view_.has_value() &&
+         view->IsChildWindowFocused();
+}
+
 bool PlatformViewPlugin::AddPlatformView(PlatformViewId id,
                                          std::string_view type_name) {
+  if (const char* reason = GetUnsupportedReason()) {
+    FML_LOG(ERROR) << reason;
+    return false;
+  }
   auto type = platform_view_types_.find(type_name);
   if (type == platform_view_types_.end()) {
     FML_LOG(ERROR) << "Unknown platform view type: " << type_name;
@@ -71,10 +115,10 @@ bool PlatformViewPlugin::AddPlatformView(PlatformViewId id,
   }
 
   // TODO: The framework doesn't say which view displays the platform view.
-  FlutterWindowsView* view = engine_ ? engine_->view(kImplicitViewId) : nullptr;
-  auto visual = view ? view->AddPlatformViewVisual(id) : nullptr;
+  FlutterWindowsView* view = engine_->view(kImplicitViewId);
+  auto visual = view->AddPlatformViewVisual(id);
   if (!visual) {
-    FML_LOG(ERROR) << "Platform views require DirectComposition.";
+    FML_LOG(ERROR) << "Failed to create a visual for platform view " << id;
     return false;
   }
 
@@ -104,6 +148,14 @@ bool PlatformViewPlugin::DisposePlatformView(PlatformViewId id) {
     return false;
   }
 
+  // Destroying the focused window would leave the app without keyboard focus.
+  if (focused_platform_view_ == id) {
+    if (HasFocusedPlatformView()) {
+      engine_->view(kImplicitViewId)->Focus();
+    }
+    focused_platform_view_ = std::nullopt;
+  }
+
   node.mapped().destroy(node.mapped().user_data);
 
   if (engine_) {
@@ -117,11 +169,35 @@ bool PlatformViewPlugin::DisposePlatformView(PlatformViewId id) {
   return true;
 }
 
-// TODO(schectman): Impelement platform view focus request.
-// https://github.com/flutter/flutter/issues/143375
 bool PlatformViewPlugin::FocusPlatformView(PlatformViewId id,
                                            FocusChangeDirection direction,
                                            bool focus) {
+  auto instance = platform_views_->find(id);
+  if (instance == platform_views_->end()) {
+    return false;
+  }
+  if (focus) {
+    if (focused_platform_view_ == id && HasFocusedPlatformView()) {
+      return true;
+    }
+    if (!instance->second.focus) {
+      return false;
+    }
+    focused_platform_view_ = id;
+    instance->second.focus(
+        instance->second.user_data,
+        static_cast<FlutterDesktopPlatformViewFocusDirection>(direction));
+    return true;
+  }
+
+  // Take focus back, unless it has already moved elsewhere. If it moved to
+  // another app, taking it back would activate this app.
+  if (focused_platform_view_ == id) {
+    if (HasFocusedPlatformView()) {
+      engine_->view(kImplicitViewId)->Focus();
+    }
+    focused_platform_view_ = std::nullopt;
+  }
   return true;
 }
 

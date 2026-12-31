@@ -339,6 +339,15 @@ void FlutterDesktopEngineRegisterPlatformViewType(
   EngineFromHandle(engine)->RegisterPlatformViewType(view_type_name, view_type);
 }
 
+void FlutterDesktopEngineOnPlatformViewFocusChanged(
+    FlutterDesktopEngineRef engine,
+    PlatformViewId platform_view_id,
+    bool focused) {
+  if (auto plugin = EngineFromHandle(engine)->platform_view_plugin()) {
+    plugin->OnPlatformViewFocusChanged(platform_view_id, focused);
+  }
+}
+
 FlutterDesktopViewRef FlutterDesktopPluginRegistrarGetView(
     FlutterDesktopPluginRegistrarRef registrar) {
   return HandleForView(registrar->engine->view(flutter::kImplicitViewId));

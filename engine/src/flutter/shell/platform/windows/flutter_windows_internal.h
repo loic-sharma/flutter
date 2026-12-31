@@ -60,6 +60,15 @@ typedef struct {
   IUnknown* visual;
 } FlutterPlatformViewCreationParameters;
 
+typedef enum {
+  // Focus did not move because of keyboard traversal.
+  kPlatformViewFocusProgrammatic = 0,
+  // Focus moved forwards, for example with Tab.
+  kPlatformViewFocusForward = 1,
+  // Focus moved backwards, for example with Shift+Tab.
+  kPlatformViewFocusBackward = 2,
+} FlutterDesktopPlatformViewFocusDirection;
+
 // A platform view created by a |FlutterPlatformViewFactory|. All callbacks are
 // called on the platform thread.
 typedef struct {
@@ -69,6 +78,11 @@ typedef struct {
   // Called when the platform view's size changes, in physical pixels. This is
   // first called after the platform view's first frame. Optional.
   void (*resize)(void* user_data, int width, int height);
+  // Called when Flutter gives the platform view keyboard focus. The platform
+  // view should focus its window, which must be a descendant of
+  // |parent_window|. Optional.
+  void (*focus)(void* user_data,
+                FlutterDesktopPlatformViewFocusDirection direction);
   // Destroys the platform view. Required.
   void (*destroy)(void* user_data);
 } FlutterPlatformViewInstance;
@@ -86,11 +100,23 @@ typedef struct {
 } FlutterPlatformViewTypeEntry;
 
 // Registers a factory for platform views. Creating platform views requires
-// DirectComposition to be enabled.
+// DirectComposition, and merged platform and UI threads.
 FLUTTER_EXPORT void FlutterDesktopEngineRegisterPlatformViewType(
     FlutterDesktopEngineRef engine,
     const char* view_type_name,
     FlutterPlatformViewTypeEntry view_type);
+
+// Tells Flutter that a platform view's window gained or lost keyboard focus.
+//
+// Platform views that can be focused must call this for every change, including
+// those caused by |FlutterPlatformViewInstance.focus|. Otherwise, Flutter can't
+// tell when the user leaves the app.
+//
+// This method must be called from the platform thread.
+FLUTTER_EXPORT void FlutterDesktopEngineOnPlatformViewFocusChanged(
+    FlutterDesktopEngineRef engine,
+    PlatformViewId platform_view_id,
+    bool focused);
 
 // Returns the engine associated with the given identifier. Engine identifier
 // must be valid and for a running engine, otherwise the behavior is undefined.

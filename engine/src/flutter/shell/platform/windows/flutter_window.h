@@ -192,6 +192,12 @@ class FlutterWindow : public KeyboardManager::WindowDelegate,
   // [WindowBindingHandler]
   virtual bool Focus() override;
 
+  // |WindowBindingHandler|
+  bool IsChildWindowFocused() override;
+
+  // |WindowBindingHandler|
+  void OnChildWindowLostFocus() override;
+
   // Called to obtain a pointer to the fragment root delegate.
   virtual ui::AXFragmentRootDelegateWin* GetAxFragmentRootDelegate();
 
@@ -356,6 +362,10 @@ class FlutterWindow : public KeyboardManager::WindowDelegate,
   // proper application lifecycle state can be updated once the view is set.
   bool restored_ = false;
   bool focused_ = false;
+
+  // Whether focus moved from this window to a descendant, such as a platform
+  // view's window. |focused_| remains true.
+  bool child_focused_ = false;
 
   int current_dpi_ = 0;
   int current_width_ = 0;

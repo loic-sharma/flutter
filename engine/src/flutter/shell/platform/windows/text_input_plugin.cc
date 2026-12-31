@@ -16,6 +16,8 @@
 
 static constexpr char kSetEditingStateMethod[] = "TextInput.setEditingState";
 static constexpr char kClearClientMethod[] = "TextInput.clearClient";
+static constexpr char kSetPlatformViewClientMethod[] =
+    "TextInput.setPlatformViewClient";
 static constexpr char kSetClientMethod[] = "TextInput.setClient";
 static constexpr char kShowMethod[] = "TextInput.show";
 static constexpr char kHideMethod[] = "TextInput.hide";
@@ -225,8 +227,10 @@ void TextInputPlugin::HandleMethodCall(
     std::unique_ptr<flutter::MethodResult<rapidjson::Document>> result) {
   const std::string& method = method_call.method_name();
 
-  if (method.compare(kShowMethod) == 0 || method.compare(kHideMethod) == 0) {
-    // These methods are no-ops.
+  if (method.compare(kShowMethod) == 0 || method.compare(kHideMethod) == 0 ||
+      method.compare(kSetPlatformViewClientMethod) == 0) {
+    // These methods are no-ops. Platform views receive text input through their
+    // own windows.
   } else if (method.compare(kClearClientMethod) == 0) {
     FlutterWindowsView* view = engine_->view(view_id_);
     if (view == nullptr) {

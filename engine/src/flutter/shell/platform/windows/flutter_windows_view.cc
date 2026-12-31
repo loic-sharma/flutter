@@ -897,6 +897,19 @@ float FlutterWindowsView::GetDpiScale() const {
   return binding_handler_->GetDpiScale();
 }
 
+bool FlutterWindowsView::SupportsPlatformViews() {
+  std::unique_lock<std::mutex> lock(resize_mutex_);
+  return composition_tree_ != nullptr;
+}
+
+bool FlutterWindowsView::IsChildWindowFocused() {
+  return binding_handler_->IsChildWindowFocused();
+}
+
+void FlutterWindowsView::OnChildWindowLostFocus() {
+  binding_handler_->OnChildWindowLostFocus();
+}
+
 Microsoft::WRL::ComPtr<IDCompositionVisual>
 FlutterWindowsView::AddPlatformViewVisual(int64_t id) {
   // The raster thread can destroy the tree as it resizes the view.

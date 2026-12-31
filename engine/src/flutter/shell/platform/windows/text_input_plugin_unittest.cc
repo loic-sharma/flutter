@@ -278,6 +278,27 @@ TEST_F(TextInputPluginTest, ClearClientResetsComposing) {
                                   message->size(), reply_handler);
 }
 
+// The framework reports an error if this isn't handled.
+TEST_F(TextInputPluginTest, AcceptsPlatformViewClient) {
+  UseEngineWithView();
+
+  TestBinaryMessenger messenger;
+  bool success = false;
+  BinaryReply reply_handler = [&success](const uint8_t* reply, size_t size) {
+    // The reply is empty if the method is not implemented.
+    success = size > 0;
+  };
+  TextInputPlugin handler(&messenger, engine());
+
+  auto arguments =
+      std::make_unique<rapidjson::Document>(rapidjson::kObjectType);
+  auto message = JsonMethodCodec::GetInstance().EncodeMethodCall(
+      {"TextInput.setPlatformViewClient", std::move(arguments)});
+  messenger.SimulateEngineMessage(kChannelName, message->data(),
+                                  message->size(), reply_handler);
+  EXPECT_TRUE(success);
+}
+
 // Verify that clear client fails if in headless mode.
 TEST_F(TextInputPluginTest, ClearClientRequiresView) {
   UseHeadlessEngine();

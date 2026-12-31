@@ -202,6 +202,9 @@ class FlutterWindowsEngine {
   void RegisterPlatformViewType(std::string_view type_name,
                                 const FlutterPlatformViewTypeEntry& type);
 
+  // Whether the UI isolate runs on the platform thread.
+  bool has_merged_threads() const;
+
   // The manager for platform views. Null until |Run|.
   PlatformViewPlugin* platform_view_plugin() const {
     return platform_view_plugin_.get();

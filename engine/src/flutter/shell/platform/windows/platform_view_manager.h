@@ -30,6 +30,11 @@ class PlatformViewManager {
 
   virtual ~PlatformViewManager();
 
+  // Why platform views can't be created, or nullptr if they can. The manager
+  // responds to create requests with this message and the error code
+  // "unsupported", so that plugins can show a fallback.
+  virtual const char* GetUnsupportedReason() const { return nullptr; }
+
   // Create a new platform view instance. The manager will invoke Success when
   // this method returns true, and invoke Error otherwise.
   virtual bool AddPlatformView(PlatformViewId id,
@@ -45,6 +50,10 @@ class PlatformViewManager {
   virtual bool FocusPlatformView(PlatformViewId id,
                                  FocusChangeDirection direction,
                                  bool focus) = 0;
+
+ protected:
+  // Tells the framework that a platform view gained keyboard focus.
+  void SendPlatformViewFocused(PlatformViewId id);
 
  private:
   std::unique_ptr<MethodChannel<EncodableValue>> channel_;

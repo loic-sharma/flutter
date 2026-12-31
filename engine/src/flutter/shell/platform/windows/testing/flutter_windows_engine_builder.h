@@ -33,6 +33,8 @@ class FlutterWindowsEngineBuilder {
 
   void SetImpellerSwitch(FlutterDesktopImpellerSwitch impeller_switch);
 
+  void SetUIThreadPolicy(FlutterDesktopUIThreadPolicy policy);
+
   void SetEnableFlutterGpu(bool enable_flutter_gpu);
 
   void SetWindowsProcTable(

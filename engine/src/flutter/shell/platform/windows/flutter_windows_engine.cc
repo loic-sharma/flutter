@@ -397,8 +397,7 @@ bool FlutterWindowsEngine::Run(std::string_view entrypoint) {
   custom_task_runners.thread_priority_setter =
       &WindowsPlatformThreadPrioritySetter;
 
-  if (project_->ui_thread_policy() !=
-      FlutterUIThreadPolicy::RunOnSeparateThread) {
+  if (has_merged_threads()) {
     custom_task_runners.ui_task_runner = &platform_task_runner;
   } else {
     FML_LOG(WARNING) << "Running with unmerged platform and UI threads. This "
@@ -1090,6 +1089,11 @@ void FlutterWindowsEngine::UpdateSemanticsEnabled(bool enabled) {
   }
 }
 
+bool FlutterWindowsEngine::has_merged_threads() const {
+  return project_->ui_thread_policy() !=
+         FlutterUIThreadPolicy::RunOnSeparateThread;
+}
+
 void FlutterWindowsEngine::RegisterPlatformViewType(
     std::string_view type_name,
     const FlutterPlatformViewTypeEntry& type) {
@@ -1212,6 +1216,13 @@ void FlutterWindowsEngine::OnViewFocusChangeRequest(
 
   auto iterator = views_.find(request->view_id);
   if (iterator == views_.end()) {
+    return;
+  }
+
+  // The view already has focus if one of its platform views does. Focusing it
+  // again would take focus from the platform view.
+  if (platform_view_plugin_ &&
+      platform_view_plugin_->HasFocusedPlatformView()) {
     return;
   }
 

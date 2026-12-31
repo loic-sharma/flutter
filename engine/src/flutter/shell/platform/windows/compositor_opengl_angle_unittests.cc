@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "flutter/impeller/renderer/backend/gles/gles.h"
+#include "flutter/shell/platform/common/client_wrapper/include/flutter/method_result_functions.h"
+#include "flutter/shell/platform/common/client_wrapper/include/flutter/standard_method_codec.h"
 #include "flutter/shell/platform/windows/compositor_opengl.h"
 #include "flutter/shell/platform/windows/egl/composition_surface.h"
 #include "flutter/shell/platform/windows/egl/manager.h"
@@ -15,6 +17,7 @@
 #include "flutter/shell/platform/windows/flutter_windows_view.h"
 #include "flutter/shell/platform/windows/testing/engine_modifier.h"
 #include "flutter/shell/platform/windows/testing/flutter_windows_engine_builder.h"
+#include "flutter/shell/platform/windows/testing/test_binary_messenger.h"
 #include "flutter/shell/platform/windows/testing/windows_test.h"
 #include "gtest/gtest.h"
 
@@ -168,8 +171,11 @@ class CompositorOpenGLANGLETest
   FlutterWindowsView* view() { return view_.get(); }
 
   void UseHeadlessEngine(bool direct_composition = false,
-                         const char* content = "swapchain") {
+                         const char* content = "swapchain",
+                         FlutterDesktopUIThreadPolicy policy =
+                             FlutterDesktopUIThreadPolicy::Default) {
     FlutterWindowsEngineBuilder builder{GetContext()};
+    builder.SetUIThreadPolicy(policy);
     if (direct_composition) {
       builder.SetSwitches(
           {"--enable-direct-composition",
@@ -192,19 +198,31 @@ class CompositorOpenGLANGLETest
     if (direct_composition && !max_feature_level.has_value()) {
       max_feature_level = egl::D3DFeatureLevel{11, 0};
     }
-    auto egl_manager =
-        egl::Manager::Create(egl::GpuPreference::NoPreference,
-                             /*allow_inverted_surface=*/direct_composition &&
-                                 GetParam().enable_impeller,
-                             max_feature_level);
+    auto create_manager = [&]() {
+      return egl::Manager::Create(
+          egl::GpuPreference::NoPreference,
+          /*allow_inverted_surface=*/direct_composition &&
+              GetParam().enable_impeller,
+          max_feature_level);
+    };
+    // Other tests can leave a manager alive, so that the display is never
+    // terminated. ANGLE would then reuse it even if its present path differs.
+    if (auto stale_manager = create_manager()) {
+      EGLDisplay display = stale_manager->egl_display();
+      stale_manager.reset();
+      ::eglTerminate(display);
+    }
+    auto egl_manager = create_manager();
     EXPECT_NE(egl_manager, nullptr);
     modifier.SetEGLManager(std::move(egl_manager));
   }
 
   // Adds a view with a real window and surface to the engine.
   void UseEngineWithView(bool direct_composition = false,
-                         const char* content = "swapchain") {
-    UseHeadlessEngine(direct_composition, content);
+                         const char* content = "swapchain",
+                         FlutterDesktopUIThreadPolicy policy =
+                             FlutterDesktopUIThreadPolicy::Default) {
+    UseHeadlessEngine(direct_composition, content, policy);
 
     auto window = std::make_unique<FlutterWindow>(
         320, 240, engine_->display_manager(), engine_->windows_proc_table());
@@ -212,6 +230,52 @@ class CompositorOpenGLANGLETest
                                                  std::move(window), false,
                                                  BoxConstraints());
     view_->CreateRenderSurface();
+  }
+
+  // Creates a platform view as the framework does, and checks the response. The
+  // expected error is empty if this should succeed.
+  void ExpectCreatePlatformView(const std::string& expected_code,
+                                const std::string& expected_message) {
+    EngineModifier{engine()}.SetImplicitView(view());
+
+    TestBinaryMessenger messenger;
+    PlatformViewPlugin plugin(&messenger, engine()->task_runner(), engine());
+    int created = 0;
+    FlutterPlatformViewTypeEntry type = {};
+    type.user_data = &created;
+    type.factory = [](const FlutterPlatformViewCreationParameters* parameters,
+                      FlutterPlatformViewInstance* instance) {
+      ++*static_cast<int*>(parameters->user_data);
+      instance->destroy = [](void*) {};
+      return true;
+    };
+    plugin.RegisterPlatformViewType("test", type);
+
+    std::string error_code;
+    std::string error_message;
+    bool success = false;
+    MethodResultFunctions<> result(
+        [&](const EncodableValue*) { success = true; },
+        [&](const std::string& code, const std::string& message,
+            const EncodableValue*) {
+          error_code = code;
+          error_message = message;
+        },
+        nullptr);
+    const auto& codec = StandardMethodCodec::GetInstance();
+    auto message = codec.EncodeMethodCall(MethodCall<>(
+        "create", std::make_unique<EncodableValue>(EncodableMap{
+                      {EncodableValue("id"), EncodableValue(1)},
+                      {EncodableValue("viewType"), EncodableValue("test")}})));
+    messenger.SimulateEngineMessage(
+        "flutter/platform_views", message->data(), message->size(),
+        [&](const uint8_t* reply, size_t size) {
+          codec.DecodeAndProcessResponseEnvelope(reply, size, &result);
+        });
+    EXPECT_EQ(success, expected_code.empty());
+    EXPECT_EQ(created, success ? 1 : 0);
+    EXPECT_EQ(error_code, expected_code);
+    EXPECT_EQ(error_message, expected_message);
   }
 
   // Presents a frame of |flutter_layers| layers with a platform view between
@@ -456,6 +520,7 @@ struct TestPlatformView {
   int destroyed = 0;
   int width = 0;
   int height = 0;
+  int focus_direction = -1;
   bool fail = false;
 };
 
@@ -486,6 +551,10 @@ TEST_P(CompositorOpenGLANGLETest, DirectCompositionPlatformViewLifecycle) {
       state->width = width;
       state->height = height;
     };
+    instance->focus = [](void* user_data,
+                         FlutterDesktopPlatformViewFocusDirection direction) {
+      static_cast<TestPlatformView*>(user_data)->focus_direction = direction;
+    };
     instance->destroy = [](void* user_data) {
       static_cast<TestPlatformView*>(user_data)->destroyed++;
     };
@@ -508,6 +577,16 @@ TEST_P(CompositorOpenGLANGLETest, DirectCompositionPlatformViewLifecycle) {
   engine()->task_runner()->ProcessTasks();
   EXPECT_EQ(state.width, 30);
   EXPECT_EQ(state.height, 40);
+
+  // Flutter can focus the platform view.
+  EXPECT_FALSE(plugin->FocusPlatformView(9, FocusChangeDirection::kForward,
+                                         /*focus=*/true));
+  EXPECT_TRUE(plugin->FocusPlatformView(1, FocusChangeDirection::kForward,
+                                        /*focus=*/true));
+  EXPECT_EQ(state.focus_direction, kPlatformViewFocusForward);
+  // Late notifications are ignored.
+  plugin->OnPlatformViewFocusChanged(1, true);
+  EXPECT_FALSE(plugin->HasFocusedPlatformView());
 
   // A frame can still include a platform view that was disposed.
   EXPECT_TRUE(plugin->DisposePlatformView(1));
@@ -533,19 +612,114 @@ TEST_P(CompositorOpenGLANGLETest, DirectCompositionPlatformViewLifecycle) {
   EXPECT_EQ(state.width, 0);
 }
 
-TEST_P(CompositorOpenGLANGLETest, PlatformViewsRequireDirectComposition) {
-  UseEngineWithView();
+// Keyboard focus moves between Flutter, platform views and other windows.
+TEST_P(CompositorOpenGLANGLETest, PlatformViewFocus) {
+  UseEngineWithView(/*direct_composition=*/true, "surface");
   EngineModifier{engine()}.SetImplicitView(view());
-  PlatformViewPlugin plugin(engine()->messenger_wrapper(),
-                            engine()->task_runner(), engine());
+
+  int view_focused_messages = 0;
+  TestBinaryMessenger messenger(
+      [&](const std::string& channel, const uint8_t* message, size_t size,
+          BinaryReply reply) { ++view_focused_messages; });
+  PlatformViewPlugin plugin(&messenger, engine()->task_runner(), engine());
   FlutterPlatformViewTypeEntry type = {};
-  type.factory = [](const FlutterPlatformViewCreationParameters*,
-                    FlutterPlatformViewInstance*) {
-    ADD_FAILURE() << "Should not be called";
-    return false;
+  type.factory = [](const FlutterPlatformViewCreationParameters* parameters,
+                    FlutterPlatformViewInstance* instance) {
+    instance->user_data =
+        ::CreateWindowEx(0, L"STATIC", L"", WS_CHILD, 0, 0, 1, 1,
+                         parameters->parent_window, nullptr, nullptr, nullptr);
+    instance->focus = [](void* user_data,
+                         FlutterDesktopPlatformViewFocusDirection) {
+      ::SetFocus(static_cast<HWND>(user_data));
+    };
+    instance->destroy = [](void* user_data) {
+      ::DestroyWindow(static_cast<HWND>(user_data));
+    };
+    return true;
   };
   plugin.RegisterPlatformViewType("test", type);
-  EXPECT_FALSE(plugin.AddPlatformView(1, "test"));
+  ASSERT_TRUE(plugin.AddPlatformView(1, "test"));
+  ASSERT_TRUE(plugin.AddPlatformView(2, "test"));
+
+  // The view's window is message-only until it has a parent, and message-only
+  // windows can't be focused.
+  const HWND hwnd = view()->GetWindowHandle();
+  HWND parent = ::CreateWindowEx(0, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1,
+                                 nullptr, nullptr, nullptr, nullptr);
+  ::SetParent(hwnd, parent);
+  auto focus = [&](PlatformViewId id, bool focused) {
+    EXPECT_TRUE(plugin.FocusPlatformView(
+        id, FocusChangeDirection::kProgrammatic, focused));
+  };
+  ::SetFocus(hwnd);
+  ASSERT_EQ(::GetFocus(), hwnd);
+
+  // Flutter takes focus back, even if the platform view hasn't reported that
+  // it was focused.
+  focus(1, true);
+  EXPECT_TRUE(::IsChild(hwnd, ::GetFocus()));
+  EXPECT_TRUE(plugin.HasFocusedPlatformView());
+  focus(1, false);
+  EXPECT_EQ(::GetFocus(), hwnd);
+
+  // The late reports do nothing.
+  plugin.OnPlatformViewFocusChanged(1, true);
+  plugin.OnPlatformViewFocusChanged(1, false);
+  EXPECT_EQ(view_focused_messages, 0);
+  EXPECT_FALSE(plugin.HasFocusedPlatformView());
+
+  // The framework unfocuses the old platform view after it focuses the new one.
+  focus(1, true);
+  focus(2, true);
+  const HWND second = ::GetFocus();
+  focus(1, false);
+  plugin.OnPlatformViewFocusChanged(2, true);
+  plugin.OnPlatformViewFocusChanged(1, false);
+  EXPECT_EQ(::GetFocus(), second);
+  EXPECT_TRUE(plugin.HasFocusedPlatformView());
+  EXPECT_EQ(view_focused_messages, 1);
+
+  // The user leaves the app. Flutter must not take focus back.
+  HWND other = ::CreateWindowEx(0, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1,
+                                nullptr, nullptr, nullptr, nullptr);
+  ::SetFocus(other);
+  focus(2, false);
+  EXPECT_EQ(::GetFocus(), other);
+
+  // Disposing a focused platform view returns focus to Flutter.
+  focus(2, true);
+  EXPECT_TRUE(plugin.DisposePlatformView(2));
+  EXPECT_EQ(::GetFocus(), hwnd);
+  ::DestroyWindow(other);
+  ::SetParent(hwnd, HWND_MESSAGE);
+  ::DestroyWindow(parent);
+}
+
+TEST_P(CompositorOpenGLANGLETest, CreatesPlatformView) {
+  UseEngineWithView(/*direct_composition=*/true, "surface");
+  ExpectCreatePlatformView(/*error_code=*/"", /*error_message=*/"");
+}
+
+TEST_P(CompositorOpenGLANGLETest, PlatformViewsRequireMergedThreads) {
+  UseEngineWithView(/*direct_composition=*/true, "surface",
+                    FlutterDesktopUIThreadPolicy::RunOnSeparateThread);
+  ExpectCreatePlatformView(
+      "unsupported", "Platform views require merged platform and UI threads.");
+
+  // The rest of the app still renders.
+  auto compositor =
+      CompositorOpenGL{engine(), kEGLResolver, GetParam().enable_impeller};
+  const size_t width = view()->surface()->width();
+  const size_t height = view()->surface()->height();
+  PresentRedAboveGreen(compositor, width, height);
+  ExpectRedAboveGreen(width, height);
+}
+
+TEST_P(CompositorOpenGLANGLETest, PlatformViewsRequireDirectComposition) {
+  UseEngineWithView();
+  ExpectCreatePlatformView(
+      "unsupported",
+      "Platform views require a view that uses DirectComposition.");
 }
 
 TEST_P(CompositorOpenGLANGLETest, DirectCompositionAppliesMutations) {

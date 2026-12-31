@@ -223,6 +223,21 @@ bool FlutterWindow::Focus() {
   return true;
 }
 
+bool FlutterWindow::IsChildWindowFocused() {
+  HWND hwnd = GetWindowHandle();
+  return hwnd && ::IsChild(hwnd, ::GetFocus());
+}
+
+void FlutterWindow::OnChildWindowLostFocus() {
+  HWND hwnd = GetWindowHandle();
+  // This window receives |WM_SETFOCUS| if focus returned to it.
+  if (!child_focused_ || ::GetFocus() == hwnd || IsChildWindowFocused()) {
+    return;
+  }
+  child_focused_ = false;
+  OnWindowStateEvent(WindowStateEvent::kUnfocus);
+}
+
 void FlutterWindow::OnDpiScale(unsigned int dpi) {};
 
 // When DesktopWindow notifies that a WM_Size message has come in
@@ -767,11 +782,20 @@ FlutterWindow::HandleMessage(UINT const message,
       break;
     }
     case WM_SETFOCUS:
-      OnWindowStateEvent(WindowStateEvent::kFocus);
+      if (child_focused_) {
+        child_focused_ = false;
+      } else {
+        OnWindowStateEvent(WindowStateEvent::kFocus);
+      }
       ::CreateCaret(window_handle_, nullptr, 1, 1);
       break;
     case WM_KILLFOCUS:
-      OnWindowStateEvent(WindowStateEvent::kUnfocus);
+      // The view still has focus if one of its platform views does.
+      if (::IsChild(GetWindowHandle(), reinterpret_cast<HWND>(wparam))) {
+        child_focused_ = true;
+      } else {
+        OnWindowStateEvent(WindowStateEvent::kUnfocus);
+      }
       ::DestroyCaret();
       break;
     case WM_LBUTTONDOWN:

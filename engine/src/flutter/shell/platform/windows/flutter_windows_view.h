@@ -100,6 +100,15 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate {
     return composition_tree_.get();
   }
 
+  // Whether |AddPlatformViewVisual| can be used.
+  bool SupportsPlatformViews();
+
+  // Whether keyboard focus is in a window that belongs to a platform view.
+  bool IsChildWindowFocused();
+
+  // Called when a platform view's window lost keyboard focus.
+  void OnChildWindowLostFocus();
+
   // Adds a platform view to the view's visual tree and returns the visual to
   // fill with its content. Returns nullptr if the view has no visual tree.
   //

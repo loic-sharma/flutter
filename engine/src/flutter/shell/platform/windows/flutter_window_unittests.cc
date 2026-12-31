@@ -1169,6 +1169,55 @@ TEST_F(FlutterWindowTest, LifecycleFocusMessages) {
   EXPECT_EQ(last_event, WindowStateEvent::kUnfocus);
 }
 
+// The view stays focused while a platform view's window has focus.
+TEST_F(FlutterWindowTest, ChildWindowFocus) {
+  auto create_window = [](HWND parent) {
+    return ::CreateWindowEx(0, L"STATIC", L"", parent ? WS_CHILD : WS_POPUP, 0,
+                            0, 10, 10, parent, nullptr, nullptr, nullptr);
+  };
+  HWND parent = create_window(nullptr);
+  HWND child = create_window(parent);
+  HWND other = create_window(nullptr);
+
+  MockFlutterWindow win32window;
+  MockWindowBindingHandlerDelegate delegate;
+  EXPECT_CALL(win32window, GetWindowHandle).WillRepeatedly(Return(parent));
+  std::vector<WindowStateEvent> events;
+  EXPECT_CALL(win32window, OnWindowStateEvent)
+      .WillRepeatedly([&](WindowStateEvent event) { events.push_back(event); });
+  win32window.SetView(&delegate);
+  events.clear();
+
+  win32window.InjectWindowMessage(WM_SETFOCUS, 0, 0);
+  EXPECT_EQ(events, std::vector{WindowStateEvent::kFocus});
+
+  // Focus moves to the child and back.
+  win32window.InjectWindowMessage(WM_KILLFOCUS, reinterpret_cast<WPARAM>(child),
+                                  0);
+  win32window.InjectWindowMessage(WM_SETFOCUS, 0, 0);
+  EXPECT_EQ(events.size(), 1u);
+
+  // Focus moves to the child and then to another window.
+  win32window.InjectWindowMessage(WM_KILLFOCUS, reinterpret_cast<WPARAM>(child),
+                                  0);
+  ::SetFocus(child);
+  EXPECT_TRUE(win32window.IsChildWindowFocused());
+  win32window.OnChildWindowLostFocus();
+  EXPECT_EQ(events.size(), 1u);
+  ::SetFocus(other);
+  EXPECT_FALSE(win32window.IsChildWindowFocused());
+  win32window.OnChildWindowLostFocus();
+  EXPECT_EQ(events, (std::vector{WindowStateEvent::kFocus,
+                                 WindowStateEvent::kUnfocus}));
+
+  // Only the first notification matters.
+  win32window.OnChildWindowLostFocus();
+  EXPECT_EQ(events.size(), 2u);
+
+  ::DestroyWindow(other);
+  ::DestroyWindow(parent);
+}
+
 TEST_F(FlutterWindowTest, CachedLifecycleMessage) {
   MockFlutterWindow win32window;
   EXPECT_CALL(win32window, GetWindowHandle)

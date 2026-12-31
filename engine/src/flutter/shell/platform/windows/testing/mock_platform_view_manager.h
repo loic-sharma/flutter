@@ -21,6 +21,8 @@ class MockPlatformViewManager : public PlatformViewPlugin {
   ~MockPlatformViewManager() {}
 
   MOCK_METHOD(bool, AddPlatformView, (PlatformViewId id, std::string_view));
+
+  const char* GetUnsupportedReason() const override { return nullptr; }
 };
 
 }  // namespace flutter

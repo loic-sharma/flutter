@@ -75,6 +75,11 @@ void FlutterWindowsEngineBuilder::SetImpellerSwitch(
   properties_.impeller_switch = impeller_switch;
 }
 
+void FlutterWindowsEngineBuilder::SetUIThreadPolicy(
+    FlutterDesktopUIThreadPolicy policy) {
+  properties_.ui_thread_policy = policy;
+}
+
 void FlutterWindowsEngineBuilder::SetEnableFlutterGpu(bool enable_flutter_gpu) {
   properties_.enable_flutter_gpu = enable_flutter_gpu;
 }

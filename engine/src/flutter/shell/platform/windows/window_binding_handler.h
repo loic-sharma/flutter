@@ -89,6 +89,12 @@ class WindowBindingHandler {
   // Returns true if the window was successfully focused.
   virtual bool Focus() = 0;
 
+  // Whether keyboard focus is in a descendant of the current window.
+  virtual bool IsChildWindowFocused() = 0;
+
+  // Called when a descendant of the current window lost keyboard focus.
+  virtual void OnChildWindowLostFocus() = 0;
+
   // Retrieve the display ID of the display that this window has the largest
   // area of intersection with.
   virtual FlutterEngineDisplayId GetDisplayId() = 0;

@@ -13,6 +13,8 @@ constexpr char kChannelName[] = "flutter/platform_views";
 constexpr char kCreateMethod[] = "create";
 constexpr char kDisposeMethod[] = "dispose";
 constexpr char kFocusMethod[] = "focus";
+constexpr char kViewFocusedMethod[] = "viewFocused";
+constexpr char kUnsupportedError[] = "unsupported";
 constexpr char kViewTypeParameter[] = "viewType";
 constexpr char kIdParameter[] = "id";
 constexpr char kDirectionParameter[] = "direction";
@@ -41,6 +43,10 @@ PlatformViewManager::PlatformViewManager(BinaryMessenger* binary_messenger)
           }
           const auto& type = std::get<std::string>(type_itr->second);
           const auto& id = std::get<std::int32_t>(id_itr->second);
+          if (const char* reason = GetUnsupportedReason()) {
+            result->Error(kUnsupportedError, reason);
+            return;
+          }
           if (AddPlatformView(id, type)) {
             result->Success();
           } else {
@@ -95,5 +101,10 @@ PlatformViewManager::PlatformViewManager(BinaryMessenger* binary_messenger)
 }
 
 PlatformViewManager::~PlatformViewManager() {}
+
+void PlatformViewManager::SendPlatformViewFocused(PlatformViewId id) {
+  channel_->InvokeMethod(kViewFocusedMethod,
+                         std::make_unique<EncodableValue>(id));
+}
 
 }  // namespace flutter

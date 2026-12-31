@@ -9,6 +9,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace flutter {
@@ -39,8 +40,17 @@ class PlatformViewPlugin : public PlatformViewManager {
   // It does not block.
   void OnPlatformViewPresented(PlatformViewId id, int width, int height);
 
+  // Called when a platform view's window gained or lost keyboard focus.
+  void OnPlatformViewFocusChanged(PlatformViewId id, bool focused);
+
+  // Whether a platform view has keyboard focus.
+  bool HasFocusedPlatformView() const;
+
   // Disposes all platform views. Used when Dart's state is lost.
   void DisposeAllPlatformViews();
+
+  // | PlatformViewManager |
+  const char* GetUnsupportedReason() const override;
 
   // | PlatformViewManager |
   // type_name must correspond to a string that has already been registered
@@ -70,6 +80,11 @@ class PlatformViewPlugin : public PlatformViewManager {
   // platform view or this object was destroyed.
   using Instances = std::map<PlatformViewId, FlutterPlatformViewInstance>;
   std::shared_ptr<Instances> platform_views_ = std::make_shared<Instances>();
+
+  // The last platform view that was focused, either by the framework or by the
+  // user. Platform views can report focus changes late, so its window may no
+  // longer have focus.
+  std::optional<PlatformViewId> focused_platform_view_;
 
   // The most recently presented size of each platform view. Only used by the
   // raster thread.
