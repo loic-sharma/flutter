@@ -7,40 +7,48 @@
 
 #include "flutter/shell/platform/windows/platform_view_manager.h"
 
-#include <functional>
 #include <map>
-#include <optional>
+#include <memory>
+#include <string>
 
 namespace flutter {
 
+class FlutterWindowsEngine;
+
 // The concrete implementation of PlatformViewManager that keeps track of
 // existing platform view types and instances, and handles their instantiation.
+//
+// Unless noted otherwise, methods must be called on the platform thread.
 class PlatformViewPlugin : public PlatformViewManager {
  public:
-  PlatformViewPlugin(BinaryMessenger* messenger, TaskRunner* task_runner);
+  // Platform views can only be created if |engine| is not null.
+  PlatformViewPlugin(BinaryMessenger* messenger,
+                     TaskRunner* task_runner,
+                     FlutterWindowsEngine* engine = nullptr);
 
   ~PlatformViewPlugin();
 
-  // Find the HWND corresponding to a platform view id. Returns null if the id
-  // has no associated platform view.
-  std::optional<HWND> GetNativeHandleForId(PlatformViewId id) const;
-
-  // The runner-facing API calls this method to register a window type
+  // The runner-facing API calls this method to register a factory
   // corresponding to a platform view identifier supplied to the widget tree.
   void RegisterPlatformViewType(std::string_view type_name,
                                 const FlutterPlatformViewTypeEntry& type);
+
+  // Notifies a platform view if its size, in physical pixels, has changed.
+  //
+  // This is called on the raster thread each time a platform view is presented.
+  // It does not block.
+  void OnPlatformViewPresented(PlatformViewId id, int width, int height);
+
+  // Disposes all platform views. Used when Dart's state is lost.
+  void DisposeAllPlatformViews();
 
   // | PlatformViewManager |
   // type_name must correspond to a string that has already been registered
   // with RegisterPlatformViewType.
   bool AddPlatformView(PlatformViewId id, std::string_view type_name) override;
 
-  // Create a queued platform view instance after it has been added.
-  // id must correspond to an identifier that has already been added with
-  // AddPlatformView.
-  // This method will create the platform view within a task queued to the
-  // engine's TaskRunner, which will run on the UI thread.
-  void InstantiatePlatformView(PlatformViewId id);
+  // | PlatformViewManager |
+  bool DisposePlatformView(PlatformViewId id) override;
 
   // | PlatformViewManager |
   // id must correspond to an identifier that has already been added with
@@ -50,16 +58,27 @@ class PlatformViewPlugin : public PlatformViewManager {
                          bool focus) override;
 
  private:
-  std::unordered_map<std::string, FlutterPlatformViewTypeEntry>
+  struct Size {
+    int width = 0;
+    int height = 0;
+  };
+
+  std::map<std::string, FlutterPlatformViewTypeEntry, std::less<>>
       platform_view_types_;
 
-  std::unordered_map<PlatformViewId, HWND> platform_views_;
+  // Shared with tasks posted by the raster thread, so that they can tell if a
+  // platform view or this object was destroyed.
+  using Instances = std::map<PlatformViewId, FlutterPlatformViewInstance>;
+  std::shared_ptr<Instances> platform_views_ = std::make_shared<Instances>();
 
-  std::unordered_map<PlatformViewId, std::function<HWND()>>
-      pending_platform_views_;
+  // The most recently presented size of each platform view. Only used by the
+  // raster thread.
+  std::map<PlatformViewId, Size> presented_sizes_;
 
   // Pointer to the task runner of the associated engine.
   TaskRunner* task_runner_;
+
+  FlutterWindowsEngine* engine_;
 };
 
 }  // namespace flutter

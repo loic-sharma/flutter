@@ -450,6 +450,149 @@ TEST_P(CompositorOpenGLANGLETest,
   TestPlatformViews("surface");
 }
 
+// Records the calls that a platform view receives.
+struct TestPlatformView {
+  int created = 0;
+  int destroyed = 0;
+  int width = 0;
+  int height = 0;
+  bool fail = false;
+};
+
+TEST_P(CompositorOpenGLANGLETest, DirectCompositionPlatformViewLifecycle) {
+  UseEngineWithView(/*direct_composition=*/true, "surface");
+  EngineModifier{engine()}.SetImplicitView(view());
+  auto owned_plugin = std::make_unique<PlatformViewPlugin>(
+      engine()->messenger_wrapper(), engine()->task_runner(), engine());
+  PlatformViewPlugin* plugin = owned_plugin.get();
+  EngineModifier{engine()}.SetPlatformViewPlugin(std::move(owned_plugin));
+
+  TestPlatformView state;
+  FlutterPlatformViewTypeEntry type = {};
+  type.struct_size = sizeof(type);
+  type.user_data = &state;
+  type.factory = [](const FlutterPlatformViewCreationParameters* parameters,
+                    FlutterPlatformViewInstance* instance) {
+    auto state = static_cast<TestPlatformView*>(parameters->user_data);
+    EXPECT_NE(parameters->visual, nullptr);
+    EXPECT_NE(parameters->parent_window, nullptr);
+    if (state->fail) {
+      return false;
+    }
+    state->created++;
+    instance->user_data = state;
+    instance->resize = [](void* user_data, int width, int height) {
+      auto state = static_cast<TestPlatformView*>(user_data);
+      state->width = width;
+      state->height = height;
+    };
+    instance->destroy = [](void* user_data) {
+      static_cast<TestPlatformView*>(user_data)->destroyed++;
+    };
+    return true;
+  };
+
+  EXPECT_FALSE(plugin->AddPlatformView(1, "test"));
+  plugin->RegisterPlatformViewType("test", type);
+  EXPECT_TRUE(plugin->AddPlatformView(1, "test"));
+  EXPECT_FALSE(plugin->AddPlatformView(1, "test"));
+  EXPECT_EQ(state.created, 1);
+
+  // Presenting tells the platform view its size, but not from within the call.
+  auto compositor =
+      CompositorOpenGL{engine(), kEGLResolver, GetParam().enable_impeller};
+  const size_t width = view()->surface()->width();
+  const size_t height = view()->surface()->height();
+  PresentRedAboveGreen(compositor, width, height, 2);
+  EXPECT_EQ(state.width, 0);
+  engine()->task_runner()->ProcessTasks();
+  EXPECT_EQ(state.width, 30);
+  EXPECT_EQ(state.height, 40);
+
+  // A frame can still include a platform view that was disposed.
+  EXPECT_TRUE(plugin->DisposePlatformView(1));
+  EXPECT_FALSE(plugin->DisposePlatformView(1));
+  EXPECT_EQ(state.destroyed, 1);
+  PresentRedAboveGreen(compositor, width, height, 2);
+  PresentRedAboveGreen(compositor, width, height, 1);
+
+  // Identifiers can be reused, and failures don't prevent that.
+  state.fail = true;
+  EXPECT_FALSE(plugin->AddPlatformView(1, "test"));
+  state.fail = false;
+  EXPECT_TRUE(plugin->AddPlatformView(1, "test"));
+  PresentRedAboveGreen(compositor, width, height, 2);
+  EXPECT_TRUE(plugin->AddPlatformView(2, "test"));
+  plugin->DisposeAllPlatformViews();
+  EXPECT_EQ(state.created, 3);
+  EXPECT_EQ(state.destroyed, 3);
+
+  // Resizes that are pending when a platform view is destroyed are dropped.
+  state.width = 0;
+  engine()->task_runner()->ProcessTasks();
+  EXPECT_EQ(state.width, 0);
+}
+
+TEST_P(CompositorOpenGLANGLETest, PlatformViewsRequireDirectComposition) {
+  UseEngineWithView();
+  EngineModifier{engine()}.SetImplicitView(view());
+  PlatformViewPlugin plugin(engine()->messenger_wrapper(),
+                            engine()->task_runner(), engine());
+  FlutterPlatformViewTypeEntry type = {};
+  type.factory = [](const FlutterPlatformViewCreationParameters*,
+                    FlutterPlatformViewInstance*) {
+    ADD_FAILURE() << "Should not be called";
+    return false;
+  };
+  plugin.RegisterPlatformViewType("test", type);
+  EXPECT_FALSE(plugin.AddPlatformView(1, "test"));
+}
+
+TEST_P(CompositorOpenGLANGLETest, DirectCompositionAppliesMutations) {
+  UseEngineWithView(/*direct_composition=*/true, "surface");
+  auto compositor =
+      CompositorOpenGL{engine(), kEGLResolver, GetParam().enable_impeller};
+
+  FlutterPlatformViewMutation transform = {};
+  transform.type = kFlutterPlatformViewMutationTypeTransformation;
+  transform.transformation = {1, 0, 5, 0, 1, 6, 0, 0, 1};
+  FlutterPlatformViewMutation opacity = {};
+  opacity.type = kFlutterPlatformViewMutationTypeOpacity;
+  opacity.opacity = 0.5;
+  FlutterPlatformViewMutation clip = {};
+  clip.type = kFlutterPlatformViewMutationTypeClipRect;
+  clip.clip_rect = {0, 0, 20, 20};
+  FlutterPlatformViewMutation rounded_clip = {};
+  rounded_clip.type = kFlutterPlatformViewMutationTypeClipRoundedRect;
+  rounded_clip.clip_rounded_rect.rect = {0, 0, 20, 20};
+  rounded_clip.clip_rounded_rect.upper_left_corner_radius = {4, 4};
+
+  // Mutations are added, removed and reordered between frames.
+  const std::vector<std::vector<const FlutterPlatformViewMutation*>> frames = {
+      {},
+      {&transform},
+      {&transform, &clip, &opacity, &rounded_clip, &transform},
+      {&transform, &clip, &opacity, &rounded_clip, &transform},
+      {&rounded_clip, &transform},
+      {},
+  };
+  for (const auto& mutations : frames) {
+    FlutterPlatformView platform_view = {};
+    platform_view.struct_size = sizeof(FlutterPlatformView);
+    platform_view.identifier = 1;
+    platform_view.mutations_count = mutations.size();
+    platform_view.mutations =
+        const_cast<const FlutterPlatformViewMutation**>(mutations.data());
+    FlutterLayer layer = {};
+    layer.type = kFlutterLayerContentTypePlatformView;
+    layer.platform_view = &platform_view;
+    layer.size = {30, 40};
+    const FlutterLayer* layer_ptr = &layer;
+    EXPECT_TRUE(compositor.Present(view(), &layer_ptr, 1));
+    ExpectNoGLError();
+  }
+}
+
 // A frame has no Flutter layers if platform views cover all Flutter content.
 TEST_P(CompositorOpenGLANGLETest, DirectCompositionPresentsOnlyPlatformView) {
   UseEngineWithView(/*direct_composition=*/true);

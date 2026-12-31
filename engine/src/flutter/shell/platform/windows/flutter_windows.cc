@@ -336,8 +336,7 @@ void FlutterDesktopEngineRegisterPlatformViewType(
     FlutterDesktopEngineRef engine,
     const char* view_type_name,
     FlutterPlatformViewTypeEntry view_type) {
-  // TODO(schectman): forward to platform view manager.
-  // https://github.com/flutter/flutter/issues/143375
+  EngineFromHandle(engine)->RegisterPlatformViewType(view_type_name, view_type);
 }
 
 FlutterDesktopViewRef FlutterDesktopPluginRegistrarGetView(

@@ -30,11 +30,14 @@ class PlatformViewManager {
 
   virtual ~PlatformViewManager();
 
-  // Add a new platform view instance to be lazily instantiated when it is next
-  // composited. The manager will invoke Success when this method returns true,
-  // and invoke Error otherwise.
+  // Create a new platform view instance. The manager will invoke Success when
+  // this method returns true, and invoke Error otherwise.
   virtual bool AddPlatformView(PlatformViewId id,
                                std::string_view type_name) = 0;
+
+  // Dispose a platform view instance. The manager will invoke Success when this
+  // method returns true, and invoke Error otherwise.
+  virtual bool DisposePlatformView(PlatformViewId id) = 0;
 
   // The framework may invoke this method when keyboard focus must be given to
   // the platform view. The manager will invoke Success when this method returns

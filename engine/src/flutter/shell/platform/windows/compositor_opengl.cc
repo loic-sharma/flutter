@@ -5,6 +5,7 @@
 #include "flutter/shell/platform/windows/compositor_opengl.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -39,45 +40,6 @@ const BlitFramebufferProc& GetBlitFramebufferProc(
 
   // CompositorOpenGL::Initialize verifies that a blit procedure is available.
   FML_UNREACHABLE();
-}
-
-// The intersection of a platform view's clips, relative to the view.
-//
-// This only supports scales and translations, and ignores rounded corners.
-D2D_RECT_F GetClip(const FlutterPlatformView& platform_view) {
-  constexpr float kUnbounded = 1e6f;
-  D2D_RECT_F clip = {-kUnbounded, -kUnbounded, kUnbounded, kUnbounded};
-  double scale_x = 1, scale_y = 1, translate_x = 0, translate_y = 0;
-  for (size_t i = 0; i < platform_view.mutations_count; ++i) {
-    const FlutterPlatformViewMutation& mutation = *platform_view.mutations[i];
-    FlutterRect rect;
-    if (mutation.type == kFlutterPlatformViewMutationTypeTransformation) {
-      const FlutterTransformation& transform = mutation.transformation;
-      translate_x += scale_x * transform.transX;
-      translate_y += scale_y * transform.transY;
-      scale_x *= transform.scaleX;
-      scale_y *= transform.scaleY;
-      continue;
-    } else if (mutation.type == kFlutterPlatformViewMutationTypeClipRect) {
-      rect = mutation.clip_rect;
-    } else if (mutation.type ==
-               kFlutterPlatformViewMutationTypeClipRoundedRect) {
-      rect = mutation.clip_rounded_rect.rect;
-    } else {
-      continue;
-    }
-    clip.left = std::max(clip.left,
-                         static_cast<float>(rect.left * scale_x + translate_x));
-    clip.top = std::max(clip.top,
-                        static_cast<float>(rect.top * scale_y + translate_y));
-    clip.right = std::min(
-        clip.right, static_cast<float>(rect.right * scale_x + translate_x));
-    clip.bottom = std::min(
-        clip.bottom, static_cast<float>(rect.bottom * scale_y + translate_y));
-  }
-  clip.right = std::max(clip.left, clip.right);
-  clip.bottom = std::max(clip.top, clip.bottom);
-  return clip;
 }
 
 }  // namespace
@@ -347,12 +309,15 @@ bool CompositorOpenGL::PresentComposition(FlutterWindowsView* view,
     DirectCompositionTree::Layer composition_layer;
     if (layer.type == kFlutterLayerContentTypePlatformView) {
       composition_layer.platform_view_id = layer.platform_view->identifier;
-      composition_layer.bounds = {
-          static_cast<float>(layer.offset.x),
-          static_cast<float>(layer.offset.y),
-          static_cast<float>(layer.offset.x + layer.size.width),
-          static_cast<float>(layer.offset.y + layer.size.height)};
-      composition_layer.clip = GetClip(*layer.platform_view);
+      composition_layer.x = static_cast<float>(layer.offset.x);
+      composition_layer.y = static_cast<float>(layer.offset.y);
+      composition_layer.width = static_cast<float>(layer.size.width);
+      composition_layer.height = static_cast<float>(layer.size.height);
+      composition_layer.scale = view->GetDpiScale();
+      for (size_t j = 0; j < layer.platform_view->mutations_count; ++j) {
+        composition_layer.mutations.push_back(
+            *layer.platform_view->mutations[j]);
+      }
     } else {
       auto surface =
           flutter_layer_count == 0
@@ -371,6 +336,16 @@ bool CompositorOpenGL::PresentComposition(FlutterWindowsView* view,
   DirectCompositionTree* tree = view->composition_tree();
   if (!tree->SetLayers(composition_layers) || !tree->Commit()) {
     return false;
+  }
+
+  if (PlatformViewPlugin* plugin = engine_->platform_view_plugin()) {
+    for (const DirectCompositionTree::Layer& layer : composition_layers) {
+      if (!layer.content) {
+        plugin->OnPlatformViewPresented(layer.platform_view_id,
+                                        std::lround(layer.width),
+                                        std::lround(layer.height));
+      }
+    }
   }
 
   view->OnFramePresented();

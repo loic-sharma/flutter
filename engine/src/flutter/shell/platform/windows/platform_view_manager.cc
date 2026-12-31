@@ -11,6 +11,7 @@ namespace flutter {
 namespace {
 constexpr char kChannelName[] = "flutter/platform_views";
 constexpr char kCreateMethod[] = "create";
+constexpr char kDisposeMethod[] = "dispose";
 constexpr char kFocusMethod[] = "focus";
 constexpr char kViewTypeParameter[] = "viewType";
 constexpr char kIdParameter[] = "id";
@@ -44,6 +45,20 @@ PlatformViewManager::PlatformViewManager(BinaryMessenger* binary_messenger)
             result->Success();
           } else {
             result->Error("AddPlatformView", "Failed to add platform view");
+          }
+          return;
+        } else if (call.method_name() == kDisposeMethod) {
+          const auto& id_itr = args.find(EncodableValue(kIdParameter));
+          if (id_itr == args.end()) {
+            result->Error("DisposePlatformView", "Parameter id is required");
+            return;
+          }
+          const auto& id = std::get<std::int32_t>(id_itr->second);
+          if (DisposePlatformView(id)) {
+            result->Success();
+          } else {
+            result->Error("DisposePlatformView",
+                          "Failed to dispose platform view");
           }
           return;
         } else if (call.method_name() == kFocusMethod) {

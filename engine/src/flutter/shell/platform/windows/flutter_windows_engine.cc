@@ -500,8 +500,12 @@ bool FlutterWindowsEngine::Run(std::string_view entrypoint) {
 
   if (!platform_view_plugin_) {
     platform_view_plugin_ = std::make_unique<PlatformViewPlugin>(
-        messenger_wrapper_.get(), task_runner_.get());
+        messenger_wrapper_.get(), task_runner_.get(), this);
   }
+  for (const auto& [name, type] : pending_platform_view_types_) {
+    platform_view_plugin_->RegisterPlatformViewType(name, type);
+  }
+  pending_platform_view_types_.clear();
   if (egl_manager_) {
     auto resolver = [](const char* name) -> void* {
       return reinterpret_cast<void*>(::eglGetProcAddress(name));
@@ -1086,7 +1090,21 @@ void FlutterWindowsEngine::UpdateSemanticsEnabled(bool enabled) {
   }
 }
 
+void FlutterWindowsEngine::RegisterPlatformViewType(
+    std::string_view type_name,
+    const FlutterPlatformViewTypeEntry& type) {
+  if (platform_view_plugin_) {
+    platform_view_plugin_->RegisterPlatformViewType(type_name, type);
+  } else {
+    pending_platform_view_types_.emplace_back(type_name, type);
+  }
+}
+
 void FlutterWindowsEngine::OnPreEngineRestart() {
+  // Dart does not dispose its platform views on hot restart.
+  if (platform_view_plugin_) {
+    platform_view_plugin_->DisposeAllPlatformViews();
+  }
   // Reset the keyboard's state on hot restart.
   InitializeKeyboard();
   window_manager_->OnPreEngineRestart();

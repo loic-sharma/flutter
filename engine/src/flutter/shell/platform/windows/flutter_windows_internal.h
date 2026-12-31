@@ -43,16 +43,41 @@ typedef int64_t PlatformViewId;
 
 typedef struct {
   size_t struct_size;
+  // The Flutter view that displays the platform view.
   HWND parent_window;
   const char* platform_view_type;
   // user_data may hold any necessary additional information for creating a new
   // platform view. For example, an instance of FlutterWindow.
   void* user_data;
   PlatformViewId platform_view_id;
+  // An |IDCompositionVisual| that displays the platform view. The factory fills
+  // it with content. Its origin is the platform view's top left corner and its
+  // units are physical pixels. Flutter positions, clips and orders it.
+  //
+  // Changes to the visual have no effect until Flutter's next frame. Call
+  // |FlutterDesktopViewControllerForceRedraw| after changing it outside of the
+  // factory. Never commit the visual's device.
+  IUnknown* visual;
 } FlutterPlatformViewCreationParameters;
 
-typedef HWND (*FlutterPlatformViewFactory)(
-    const FlutterPlatformViewCreationParameters*);
+// A platform view created by a |FlutterPlatformViewFactory|. All callbacks are
+// called on the platform thread.
+typedef struct {
+  size_t struct_size;
+  // Passed to the callbacks.
+  void* user_data;
+  // Called when the platform view's size changes, in physical pixels. This is
+  // first called after the platform view's first frame. Optional.
+  void (*resize)(void* user_data, int width, int height);
+  // Destroys the platform view. Required.
+  void (*destroy)(void* user_data);
+} FlutterPlatformViewInstance;
+
+// Creates a platform view. Returns false on failure. Otherwise, |instance| must
+// be set.
+typedef bool (*FlutterPlatformViewFactory)(
+    const FlutterPlatformViewCreationParameters* parameters,
+    FlutterPlatformViewInstance* instance);
 
 typedef struct {
   size_t struct_size;
@@ -60,6 +85,8 @@ typedef struct {
   void* user_data;  // Arbitrary user data supplied to the creation struct.
 } FlutterPlatformViewTypeEntry;
 
+// Registers a factory for platform views. Creating platform views requires
+// DirectComposition to be enabled.
 FLUTTER_EXPORT void FlutterDesktopEngineRegisterPlatformViewType(
     FlutterDesktopEngineRef engine,
     const char* view_type_name,

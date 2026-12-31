@@ -893,6 +893,24 @@ bool FlutterWindowsView::ResizeRenderSurface(size_t width, size_t height) {
   return true;
 }
 
+float FlutterWindowsView::GetDpiScale() const {
+  return binding_handler_->GetDpiScale();
+}
+
+Microsoft::WRL::ComPtr<IDCompositionVisual>
+FlutterWindowsView::AddPlatformViewVisual(int64_t id) {
+  // The raster thread can destroy the tree as it resizes the view.
+  std::unique_lock<std::mutex> lock(resize_mutex_);
+  return composition_tree_ ? composition_tree_->AddPlatformView(id) : nullptr;
+}
+
+void FlutterWindowsView::RemovePlatformViewVisual(int64_t id) {
+  std::unique_lock<std::mutex> lock(resize_mutex_);
+  if (composition_tree_) {
+    composition_tree_->RemovePlatformView(id);
+  }
+}
+
 egl::CompositionSurface* FlutterWindowsView::GetOverlaySurface(size_t index,
                                                                size_t width,
                                                                size_t height) {

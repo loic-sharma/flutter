@@ -12,9 +12,11 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "flutter/fml/macros.h"
+#include "flutter/shell/platform/embedder/embedder.h"
 
 namespace flutter {
 
@@ -31,11 +33,14 @@ namespace flutter {
 // Flutter layers and platform views are sibling visuals:
 //
 //   HWND -> target -> root visual -> Flutter layer visual
-//                                 -> clip visual -> platform view visual
+//                                 -> platform view root -> mutators -> content
 //                                 -> Flutter layer visual
 //                                 -> ...
 //
-// Platform views are not implemented yet. They are displayed as a solid color.
+// Platform views that weren't added by |AddPlatformView| are displayed as a
+// solid color.
+//
+// The tree is used by the raster thread, except where noted otherwise.
 //
 // See: https://github.com/flutter/flutter/issues/31713
 class DirectCompositionTree {
@@ -57,11 +62,22 @@ class DirectCompositionTree {
 
     // The remaining fields are only used by platform views.
     int64_t platform_view_id = 0;
-    D2D_RECT_F bounds = {};
-    D2D_RECT_F clip = {};
+
+    // The platform view's size before mutations.
+    float width = 0;
+    float height = 0;
+
+    // The platform view's position. Only used if there are no mutations.
+    float x = 0;
+    float y = 0;
+
+    // The mutations to apply, starting with the outermost. They convert from
+    // logical to physical pixels, so |scale| is the device pixel ratio.
+    std::vector<FlutterPlatformViewMutation> mutations;
+    float scale = 1;
   };
 
-  // The color that is displayed in place of platform views.
+  // The color that is displayed in place of unknown platform views.
   static constexpr float kPlatformViewColor[4] = {1.0f, 0.0f, 1.0f, 1.0f};
 
   // Creates a tree that is displayed by |hwnd|.
@@ -80,6 +96,16 @@ class DirectCompositionTree {
   Microsoft::WRL::ComPtr<IDCompositionSurface> CreateSurface(UINT width,
                                                              UINT height);
 
+  // Adds a platform view and returns the visual that displays it. It is only
+  // displayed by frames whose layers include it. Can be called on any thread.
+  //
+  // Returns nullptr on failure.
+  Microsoft::WRL::ComPtr<IDCompositionVisual> AddPlatformView(int64_t id);
+
+  // Removes a platform view once a frame no longer includes it. Can be called
+  // on any thread.
+  void RemovePlatformView(int64_t id);
+
   // Replaces the tree's layers, ordered from bottom to top. Has no visible
   // effect until |Commit| is called.
   bool SetLayers(const std::vector<Layer>& layers);
@@ -89,11 +115,29 @@ class DirectCompositionTree {
   bool Commit();
 
  private:
-  struct PlatformView {
-    Microsoft::WRL::ComPtr<IDCompositionVisual> clip;
+  // A visual that applies one mutation to its descendants.
+  struct Mutator {
+    FlutterPlatformViewMutationType type;
     Microsoft::WRL::ComPtr<IDCompositionVisual> visual;
-    UINT width = 0;
-    UINT height = 0;
+    // Only set for rounded rectangles.
+    Microsoft::WRL::ComPtr<IDCompositionRectangleClip> clip;
+    // Only set for opacity.
+    Microsoft::WRL::ComPtr<IDCompositionEffectGroup> effect;
+  };
+
+  // root -> mutators, outermost first -> position -> content.
+  struct PlatformView {
+    Microsoft::WRL::ComPtr<IDCompositionVisual> root;
+    std::vector<Mutator> mutators;
+    Microsoft::WRL::ComPtr<IDCompositionVisual> position;
+    Microsoft::WRL::ComPtr<IDCompositionVisual> content;
+
+    // Whether this was added by |AddPlatformView| and not yet removed.
+    bool in_use = false;
+
+    // The size of the solid color. Zero if the platform view has other content.
+    UINT placeholder_width = 0;
+    UINT placeholder_height = 0;
   };
 
   struct FlutterLayer {
@@ -103,8 +147,16 @@ class DirectCompositionTree {
 
   DirectCompositionTree() = default;
 
-  // Updates a platform view's visuals, and creates them if necessary.
-  bool UpdatePlatformView(const Layer& layer);
+  // Creates a platform view's visuals. Returns false on failure.
+  bool CreatePlatformView(PlatformView* view);
+
+  // Updates a platform view's visuals to match |layer|.
+  bool UpdatePlatformView(PlatformView* view, const Layer& layer);
+
+  // Replaces a platform view's mutator visuals.
+  bool RebuildMutators(PlatformView* view, const Layer& layer);
+
+  bool UpdatePlaceholder(PlatformView* view, const Layer& layer);
 
   ContentType content_type_ = ContentType::kSwapChain;
   Microsoft::WRL::ComPtr<IDCompositionDevice> device_;
@@ -114,9 +166,13 @@ class DirectCompositionTree {
   // The Flutter layers from bottom to top. Entries are kept if a frame has
   // fewer layers, as layers tend to come and go while scrolling.
   std::vector<FlutterLayer> flutter_layers_;
+
+  // Guards the members below.
+  std::mutex platform_views_mutex_;
   std::map<int64_t, PlatformView> platform_views_;
 
-  // The root visual's children from bottom to top.
+  // The root visual's children from bottom to top. Cleared if a child may have
+  // been destroyed, which forces the children to be replaced.
   std::vector<IDCompositionVisual*> children_;
 
   FML_DISALLOW_COPY_AND_ASSIGN(DirectCompositionTree);

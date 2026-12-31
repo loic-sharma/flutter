@@ -91,11 +91,23 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate {
   // This might be nullptr or an invalid surface.
   egl::WindowSurface* surface() const;
 
+  // The number of physical pixels per logical pixel.
+  float GetDpiScale() const;
+
   // The visual tree that displays the view. Null unless DirectComposition is
   // enabled. If not null, |surface| is an |egl::CompositionSurface|.
   DirectCompositionTree* composition_tree() const {
     return composition_tree_.get();
   }
+
+  // Adds a platform view to the view's visual tree and returns the visual to
+  // fill with its content. Returns nullptr if the view has no visual tree.
+  //
+  // Must be called on the platform thread.
+  Microsoft::WRL::ComPtr<IDCompositionVisual> AddPlatformViewVisual(int64_t id);
+
+  // Must be called on the platform thread.
+  void RemovePlatformViewVisual(int64_t id);
 
   // Gets the surface for a Flutter layer that is displayed above others.
   // Creates or resizes the surface if necessary. |index| starts at 0 and

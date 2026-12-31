@@ -198,6 +198,15 @@ class FlutterWindowsEngine {
     return direct_composition_content_;
   }
 
+  // Registers a factory for platform views. Can be called before |Run|.
+  void RegisterPlatformViewType(std::string_view type_name,
+                                const FlutterPlatformViewTypeEntry& type);
+
+  // The manager for platform views. Null until |Run|.
+  PlatformViewPlugin* platform_view_plugin() const {
+    return platform_view_plugin_.get();
+  }
+
   WindowProcDelegateManager* window_proc_delegate_manager() {
     return window_proc_delegate_manager_.get();
   }
@@ -529,7 +538,7 @@ class FlutterWindowsEngine {
 
   bool enable_direct_composition_ = false;
   DirectCompositionTree::ContentType direct_composition_content_ =
-      DirectCompositionTree::ContentType::kSwapChain;
+      DirectCompositionTree::ContentType::kSurface;
 
   // The manager for WindowProc delegate registration and callbacks.
   std::unique_ptr<WindowProcDelegateManager> window_proc_delegate_manager_;
@@ -548,6 +557,11 @@ class FlutterWindowsEngine {
   std::shared_ptr<egl::ProcTable> gl_;
 
   std::unique_ptr<PlatformViewPlugin> platform_view_plugin_;
+
+  // Platform view types that were registered before |platform_view_plugin_| was
+  // created.
+  std::vector<std::pair<std::string, FlutterPlatformViewTypeEntry>>
+      pending_platform_view_types_;
 
   // Handles display-related window messages.
   bool HandleDisplayMonitorMessage(HWND hwnd,
