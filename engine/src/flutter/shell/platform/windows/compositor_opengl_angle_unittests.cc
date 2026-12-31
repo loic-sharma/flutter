@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "flutter/impeller/renderer/backend/gles/gles.h"
@@ -14,7 +15,6 @@
 #include "flutter/shell/platform/windows/flutter_windows_view.h"
 #include "flutter/shell/platform/windows/testing/engine_modifier.h"
 #include "flutter/shell/platform/windows/testing/flutter_windows_engine_builder.h"
-#include "flutter/shell/platform/windows/testing/view_modifier.h"
 #include "flutter/shell/platform/windows/testing/windows_test.h"
 #include "gtest/gtest.h"
 
@@ -76,15 +76,22 @@ void FillRows(GLuint framebuffer,
   gl.Disable(GL_SCISSOR_TEST);
 }
 
-// Reads the most recently presented buffer of a composition swapchain. Pixels
-// are ARGB and row 0 is the top of the screen.
-std::vector<uint32_t> ReadPresentedPixels(ID3D11Device* device,
-                                          IDXGISwapChain1* swap_chain,
-                                          UINT* width,
-                                          UINT* height) {
-  // Presenting rotates the buffers, so the presented buffer is now the last.
+// Reads the most recently presented pixels of a composition surface. Pixels are
+// ARGB and row 0 is the top of the screen.
+std::vector<uint32_t> ReadPresentedPixels(
+    ID3D11Device* device,
+    const egl::CompositionSurface& surface,
+    UINT* width,
+    UINT* height) {
   Microsoft::WRL::ComPtr<ID3D11Texture2D> presented;
-  EXPECT_HRESULT_SUCCEEDED(swap_chain->GetBuffer(1, IID_PPV_ARGS(&presented)));
+  if (surface.swap_chain()) {
+    // Presenting rotates the buffers, so the presented buffer is now the last.
+    EXPECT_HRESULT_SUCCEEDED(
+        surface.swap_chain()->GetBuffer(1, IID_PPV_ARGS(&presented)));
+  } else {
+    // DirectComposition surfaces can't be read. This is what is copied to them.
+    presented = surface.texture();
+  }
   if (!presented) {
     return {};
   }
@@ -160,10 +167,13 @@ class CompositorOpenGLANGLETest
   FlutterWindowsEngine* engine() { return engine_.get(); }
   FlutterWindowsView* view() { return view_.get(); }
 
-  void UseHeadlessEngine(bool direct_composition = false) {
+  void UseHeadlessEngine(bool direct_composition = false,
+                         const char* content = "swapchain") {
     FlutterWindowsEngineBuilder builder{GetContext()};
     if (direct_composition) {
-      builder.SetSwitches({"--enable-direct-composition"});
+      builder.SetSwitches(
+          {"--enable-direct-composition",
+           std::string("--direct-composition-content=") + content});
     }
 
     // Destroy the manager that the engine created before creating the test's.
@@ -192,8 +202,9 @@ class CompositorOpenGLANGLETest
   }
 
   // Adds a view with a real window and surface to the engine.
-  void UseEngineWithView(bool direct_composition = false) {
-    UseHeadlessEngine(direct_composition);
+  void UseEngineWithView(bool direct_composition = false,
+                         const char* content = "swapchain") {
+    UseHeadlessEngine(direct_composition, content);
 
     auto window = std::make_unique<FlutterWindow>(
         320, 240, engine_->display_manager(), engine_->windows_proc_table());
@@ -203,49 +214,84 @@ class CompositorOpenGLANGLETest
     view_->CreateRenderSurface();
   }
 
-  // Presents a frame whose top quarter is red and the rest is green.
+  // Presents a frame of |flutter_layers| layers with a platform view between
+  // each. The top quarter of each Flutter layer is red and the rest is green.
   void PresentRedAboveGreen(CompositorOpenGL& compositor,
                             size_t width,
-                            size_t height) {
-    FlutterBackingStoreConfig config = {};
-    config.size = {static_cast<double>(width), static_cast<double>(height)};
-    FlutterBackingStore backing_store = {};
-    ASSERT_TRUE(compositor.CreateBackingStore(config, &backing_store));
+                            size_t height,
+                            size_t flutter_layers = 1) {
+    const FlutterSize size = {static_cast<double>(width),
+                              static_cast<double>(height)};
+    std::vector<FlutterBackingStore> backing_stores(flutter_layers);
+    std::vector<FlutterPlatformView> platform_views(flutter_layers);
+    std::vector<FlutterLayer> layers;
+    for (size_t i = 0; i < flutter_layers; ++i) {
+      if (i > 0) {
+        platform_views[i].struct_size = sizeof(FlutterPlatformView);
+        platform_views[i].identifier = i;
+        FlutterLayer layer = {};
+        layer.type = kFlutterLayerContentTypePlatformView;
+        layer.platform_view = &platform_views[i];
+        layer.offset = {10.0 * i, 20.0};
+        layer.size = {30, 40};
+        layers.push_back(layer);
+      }
 
-    // The engine renders so that framebuffer row 0 is the top of the frame if
-    // the surface's origin is top-left, or the bottom of the frame otherwise.
-    const GLuint framebuffer = backing_store.open_gl.framebuffer.name;
-    const GLsizei red_rows = static_cast<GLsizei>(height / 4);
-    if (engine_->egl_manager()->surface_origin_is_top_left()) {
-      FillRows(framebuffer, width, height, red_rows, kOpaqueRed, kOpaqueGreen);
-    } else {
-      FillRows(framebuffer, width, height, height - red_rows, kOpaqueGreen,
-               kOpaqueRed);
+      FlutterBackingStoreConfig config = {};
+      config.size = size;
+      ASSERT_TRUE(compositor.CreateBackingStore(config, &backing_stores[i]));
+
+      // The engine renders so that framebuffer row 0 is the top of the frame if
+      // the surface's origin is top-left, or the bottom of the frame otherwise.
+      const GLuint framebuffer = backing_stores[i].open_gl.framebuffer.name;
+      const GLsizei red_rows = static_cast<GLsizei>(height / 4);
+      if (engine_->egl_manager()->surface_origin_is_top_left()) {
+        FillRows(framebuffer, width, height, red_rows, kOpaqueRed,
+                 kOpaqueGreen);
+      } else {
+        FillRows(framebuffer, width, height, height - red_rows, kOpaqueGreen,
+                 kOpaqueRed);
+      }
+      ExpectNoGLError();
+
+      FlutterLayer layer = {};
+      layer.type = kFlutterLayerContentTypeBackingStore;
+      layer.backing_store = &backing_stores[i];
+      layer.size = size;
+      layers.push_back(layer);
     }
+
+    std::vector<const FlutterLayer*> layer_ptrs;
+    for (const FlutterLayer& layer : layers) {
+      layer_ptrs.push_back(&layer);
+    }
+    EXPECT_TRUE(
+        compositor.Present(view_.get(), layer_ptrs.data(), layer_ptrs.size()));
     ExpectNoGLError();
 
-    FlutterLayer layer = {};
-    layer.type = kFlutterLayerContentTypeBackingStore;
-    layer.backing_store = &backing_store;
-    layer.size = {static_cast<double>(width), static_cast<double>(height)};
-    const FlutterLayer* layer_ptr = &layer;
-    EXPECT_TRUE(compositor.Present(view_.get(), &layer_ptr, 1));
-    ExpectNoGLError();
-
-    ASSERT_TRUE(compositor.CollectBackingStore(&backing_store));
+    for (const FlutterBackingStore& backing_store : backing_stores) {
+      ASSERT_TRUE(compositor.CollectBackingStore(&backing_store));
+    }
   }
 
   // Verifies that the last frame from |PresentRedAboveGreen| is upright.
   void ExpectRedAboveGreen(size_t width, size_t height) {
-    ASSERT_NE(ViewModifier{view_.get()}.composition_tree(), nullptr);
-    auto surface = static_cast<egl::CompositionSurface*>(view_->surface());
+    ASSERT_NE(view_->composition_tree(), nullptr);
+    ExpectRedAboveGreen(static_cast<egl::CompositionSurface*>(view_->surface()),
+                        width, height);
+  }
+
+  void ExpectRedAboveGreen(egl::CompositionSurface* surface,
+                           size_t width,
+                           size_t height) {
+    ASSERT_NE(surface, nullptr);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device;
     ASSERT_TRUE(engine_->egl_manager()->GetDevice(&device));
     UINT actual_width = 0;
     UINT actual_height = 0;
     std::vector<uint32_t> pixels = ReadPresentedPixels(
-        device.Get(), surface->swap_chain(), &actual_width, &actual_height);
+        device.Get(), *surface, &actual_width, &actual_height);
     ASSERT_EQ(actual_width, width);
     ASSERT_EQ(actual_height, height);
     ASSERT_EQ(pixels.size(), width * height);
@@ -259,6 +305,34 @@ class CompositorOpenGLANGLETest
     }
     EXPECT_EQ(mismatches, 0u) << std::hex << "top-left: " << pixels.front()
                               << ", bottom-right: " << pixels.back();
+  }
+
+  // Platform views, and the Flutter layers above them, come and go as an app
+  // scrolls. The view can also be resized while they are visible.
+  void TestPlatformViews(const char* content) {
+    UseEngineWithView(/*direct_composition=*/true, content);
+
+    auto compositor =
+        CompositorOpenGL{engine(), kEGLResolver, GetParam().enable_impeller};
+    size_t width = view()->surface()->width();
+    size_t height = view()->surface()->height();
+    auto present = [&](size_t flutter_layers) {
+      PresentRedAboveGreen(compositor, width, height, flutter_layers);
+      ExpectRedAboveGreen(width, height);
+      for (size_t i = 0; i + 1 < flutter_layers; ++i) {
+        ExpectRedAboveGreen(view()->GetOverlaySurface(i, width, height), width,
+                            height);
+      }
+    };
+
+    for (size_t flutter_layers : {1, 2, 3, 1, 2}) {
+      present(flutter_layers);
+    }
+
+    width = 201;
+    height = 101;
+    view()->OnWindowSizeChanged(width, height);
+    present(2);
   }
 
  private:
@@ -333,7 +407,7 @@ TEST_P(CompositorOpenGLANGLETest, DirectCompositionIsOffByDefault) {
   UseEngineWithView();
 
   EXPECT_FALSE(engine()->enable_direct_composition());
-  EXPECT_EQ(ViewModifier{view()}.composition_tree(), nullptr);
+  EXPECT_EQ(view()->composition_tree(), nullptr);
 }
 
 // Presents several frames as each swapchain buffer must be drawn to through the
@@ -351,6 +425,49 @@ TEST_P(CompositorOpenGLANGLETest, DirectCompositionPresentsUpright) {
   }
 }
 
+TEST_P(CompositorOpenGLANGLETest, DirectCompositionSurfacePresentsUpright) {
+  UseEngineWithView(/*direct_composition=*/true, "surface");
+  const size_t width = view()->surface()->width();
+  const size_t height = view()->surface()->height();
+
+  auto compositor =
+      CompositorOpenGL{engine(), kEGLResolver, GetParam().enable_impeller};
+  for (int i = 0; i < 4; ++i) {
+    PresentRedAboveGreen(compositor, width, height);
+    ExpectRedAboveGreen(width, height);
+  }
+  auto surface = static_cast<egl::CompositionSurface*>(view()->surface());
+  EXPECT_EQ(surface->swap_chain(), nullptr);
+  EXPECT_NE(surface->content(), nullptr);
+}
+
+TEST_P(CompositorOpenGLANGLETest, DirectCompositionPresentsPlatformViews) {
+  TestPlatformViews("swapchain");
+}
+
+TEST_P(CompositorOpenGLANGLETest,
+       DirectCompositionSurfacePresentsPlatformViews) {
+  TestPlatformViews("surface");
+}
+
+// A frame has no Flutter layers if platform views cover all Flutter content.
+TEST_P(CompositorOpenGLANGLETest, DirectCompositionPresentsOnlyPlatformView) {
+  UseEngineWithView(/*direct_composition=*/true);
+
+  auto compositor =
+      CompositorOpenGL{engine(), kEGLResolver, GetParam().enable_impeller};
+  FlutterPlatformView platform_view = {};
+  platform_view.struct_size = sizeof(FlutterPlatformView);
+  platform_view.identifier = 1;
+  FlutterLayer layer = {};
+  layer.type = kFlutterLayerContentTypePlatformView;
+  layer.platform_view = &platform_view;
+  layer.size = {30, 40};
+  const FlutterLayer* layer_ptr = &layer;
+  EXPECT_TRUE(compositor.Present(view(), &layer_ptr, 1));
+  ExpectNoGLError();
+}
+
 TEST_P(CompositorOpenGLANGLETest, DirectCompositionResizes) {
   UseEngineWithView(/*direct_composition=*/true);
 
@@ -358,7 +475,7 @@ TEST_P(CompositorOpenGLANGLETest, DirectCompositionResizes) {
       CompositorOpenGL{engine(), kEGLResolver, GetParam().enable_impeller};
   PresentRedAboveGreen(compositor, view()->surface()->width(),
                        view()->surface()->height());
-  DirectCompositionTree* tree = ViewModifier{view()}.composition_tree();
+  DirectCompositionTree* tree = view()->composition_tree();
   ASSERT_NE(tree, nullptr);
 
   const std::pair<size_t, size_t> sizes[] = {{400, 300}, {201, 101}, {64, 512}};
@@ -368,7 +485,7 @@ TEST_P(CompositorOpenGLANGLETest, DirectCompositionResizes) {
     view()->OnWindowSizeChanged(width, height);
     PresentRedAboveGreen(compositor, width, height);
     ExpectRedAboveGreen(width, height);
-    EXPECT_EQ(ViewModifier{view()}.composition_tree(), tree);
+    EXPECT_EQ(view()->composition_tree(), tree);
   }
 }
 
@@ -405,7 +522,7 @@ TEST_P(CompositorOpenGLANGLETest, DirectCompositionPresentsEmptyFrame) {
       CompositorOpenGL{engine(), kEGLResolver, GetParam().enable_impeller};
   EXPECT_TRUE(compositor.Present(view(), nullptr, 0));
   ExpectNoGLError();
-  ASSERT_NE(ViewModifier{view()}.composition_tree(), nullptr);
+  ASSERT_NE(view()->composition_tree(), nullptr);
 
   auto surface = static_cast<egl::CompositionSurface*>(view()->surface());
   Microsoft::WRL::ComPtr<ID3D11Device> device;
@@ -413,7 +530,7 @@ TEST_P(CompositorOpenGLANGLETest, DirectCompositionPresentsEmptyFrame) {
   UINT width = 0;
   UINT height = 0;
   std::vector<uint32_t> pixels =
-      ReadPresentedPixels(device.Get(), surface->swap_chain(), &width, &height);
+      ReadPresentedPixels(device.Get(), *surface, &width, &height);
   ASSERT_FALSE(pixels.empty());
   EXPECT_EQ(pixels.front(), 0u);
   EXPECT_EQ(pixels.back(), 0u);

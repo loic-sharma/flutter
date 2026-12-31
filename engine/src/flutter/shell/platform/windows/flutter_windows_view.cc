@@ -138,6 +138,11 @@ FlutterWindowsView::~FlutterWindowsView() {
   if (surface_) {
     DestroyWindowSurface(*engine_, std::move(surface_));
   }
+  for (auto& overlay_surface : overlay_surfaces_) {
+    if (overlay_surface) {
+      DestroyWindowSurface(*engine_, std::move(overlay_surface));
+    }
+  }
 }
 
 bool FlutterWindowsView::OnEmptyFrameGenerated() {
@@ -813,8 +818,9 @@ void FlutterWindowsView::CreateRenderSurface() {
     if (engine_->enable_direct_composition()) {
       Microsoft::WRL::ComPtr<ID3D11Device> device;
       if (engine_->egl_manager()->GetDevice(&device)) {
-        composition_tree_ =
-            DirectCompositionTree::Create(device.Get(), GetWindowHandle());
+        composition_tree_ = DirectCompositionTree::Create(
+            device.Get(), GetWindowHandle(),
+            engine_->direct_composition_content());
       }
       if (!composition_tree_) {
         FML_LOG(ERROR) << "Failed to create the DirectComposition tree. "
@@ -885,6 +891,33 @@ bool FlutterWindowsView::ResizeRenderSurface(size_t width, size_t height) {
 
   surface_ = std::move(resized_surface);
   return true;
+}
+
+egl::CompositionSurface* FlutterWindowsView::GetOverlaySurface(size_t index,
+                                                               size_t width,
+                                                               size_t height) {
+  FML_DCHECK(composition_tree_ != nullptr);
+
+  if (index >= overlay_surfaces_.size()) {
+    overlay_surfaces_.resize(index + 1);
+  }
+
+  std::unique_ptr<egl::WindowSurface>& surface = overlay_surfaces_[index];
+  if (!surface || surface->width() != width || surface->height() != height) {
+    if (surface && !surface->Destroy()) {
+      FML_LOG(ERROR) << "Failed to destroy an overlay surface";
+      return nullptr;
+    }
+    surface = engine_->egl_manager()->CreateCompositionSurface(
+        composition_tree_, width, height);
+    if (!surface) {
+      return nullptr;
+    }
+    surface->SetVSyncEnabled(surface_->vsync_enabled());
+  }
+
+  // |CreateCompositionSurface| only creates this type.
+  return static_cast<egl::CompositionSurface*>(surface.get());
 }
 
 egl::WindowSurface* FlutterWindowsView::surface() const {

@@ -4,6 +4,10 @@
 
 #include "flutter/shell/platform/windows/compositor_opengl.h"
 
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 #include "GLES3/gl3.h"
 #include "flutter/fml/logging.h"
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
@@ -35,6 +39,45 @@ const BlitFramebufferProc& GetBlitFramebufferProc(
 
   // CompositorOpenGL::Initialize verifies that a blit procedure is available.
   FML_UNREACHABLE();
+}
+
+// The intersection of a platform view's clips, relative to the view.
+//
+// This only supports scales and translations, and ignores rounded corners.
+D2D_RECT_F GetClip(const FlutterPlatformView& platform_view) {
+  constexpr float kUnbounded = 1e6f;
+  D2D_RECT_F clip = {-kUnbounded, -kUnbounded, kUnbounded, kUnbounded};
+  double scale_x = 1, scale_y = 1, translate_x = 0, translate_y = 0;
+  for (size_t i = 0; i < platform_view.mutations_count; ++i) {
+    const FlutterPlatformViewMutation& mutation = *platform_view.mutations[i];
+    FlutterRect rect;
+    if (mutation.type == kFlutterPlatformViewMutationTypeTransformation) {
+      const FlutterTransformation& transform = mutation.transformation;
+      translate_x += scale_x * transform.transX;
+      translate_y += scale_y * transform.transY;
+      scale_x *= transform.scaleX;
+      scale_y *= transform.scaleY;
+      continue;
+    } else if (mutation.type == kFlutterPlatformViewMutationTypeClipRect) {
+      rect = mutation.clip_rect;
+    } else if (mutation.type ==
+               kFlutterPlatformViewMutationTypeClipRoundedRect) {
+      rect = mutation.clip_rounded_rect.rect;
+    } else {
+      continue;
+    }
+    clip.left = std::max(clip.left,
+                         static_cast<float>(rect.left * scale_x + translate_x));
+    clip.top = std::max(clip.top,
+                        static_cast<float>(rect.top * scale_y + translate_y));
+    clip.right = std::min(
+        clip.right, static_cast<float>(rect.right * scale_x + translate_x));
+    clip.bottom = std::min(
+        clip.bottom, static_cast<float>(rect.bottom * scale_y + translate_y));
+  }
+  clip.right = std::max(clip.left, clip.right);
+  clip.bottom = std::max(clip.top, clip.bottom);
+  return clip;
 }
 
 }  // namespace
@@ -197,35 +240,49 @@ bool CompositorOpenGL::Present(FlutterWindowsView* view,
     return Clear(view);
   }
 
+  if (view->composition_tree()) {
+    return PresentComposition(view, layers, layers_count);
+  }
+
   // TODO: Support compositing layers and platform views.
   // See: https://github.com/flutter/flutter/issues/31713
   FML_DCHECK(is_initialized_);
   FML_DCHECK(layers_count == 1);
   FML_DCHECK(layers[0]->offset.x == 0 && layers[0]->offset.y == 0);
   FML_DCHECK(layers[0]->type == kFlutterLayerContentTypeBackingStore);
-  FML_DCHECK(layers[0]->backing_store->type == kFlutterBackingStoreTypeOpenGL);
-  FML_DCHECK(layers[0]->backing_store->open_gl.type ==
-             kFlutterOpenGLTargetTypeFramebuffer);
-
-  auto width = layers[0]->size.width;
-  auto height = layers[0]->size.height;
 
   // Check if this frame can be presented. This resizes the surface if a resize
   // is pending and |width| and |height| match the target size.
-  if (!view->OnFrameGenerated(width, height)) {
+  if (!view->OnFrameGenerated(layers[0]->size.width, layers[0]->size.height)) {
     return false;
   }
 
-  // |OnFrameGenerated| should return false if the surface isn't valid.
-  FML_DCHECK(view->surface() != nullptr);
-  FML_DCHECK(view->surface()->IsValid());
+  if (!PresentLayer(view->surface(), *layers[0])) {
+    return false;
+  }
 
-  egl::WindowSurface* surface = view->surface();
+  view->OnFramePresented();
+  return true;
+}
+
+bool CompositorOpenGL::PresentLayer(egl::WindowSurface* surface,
+                                    const FlutterLayer& layer) {
+  FML_DCHECK(layer.type == kFlutterLayerContentTypeBackingStore);
+  FML_DCHECK(layer.backing_store->type == kFlutterBackingStoreTypeOpenGL);
+  FML_DCHECK(layer.backing_store->open_gl.type ==
+             kFlutterOpenGLTargetTypeFramebuffer);
+
+  // |OnFrameGenerated| should return false if the surface isn't valid.
+  FML_DCHECK(surface != nullptr);
+  FML_DCHECK(surface->IsValid());
+
   if (!surface->MakeCurrent()) {
     return false;
   }
 
-  auto source_id = layers[0]->backing_store->open_gl.framebuffer.name;
+  auto width = layer.size.width;
+  auto height = layer.size.height;
+  auto source_id = layer.backing_store->open_gl.framebuffer.name;
 
   // Disable the scissor test as it can affect blit operations.
   // Prevents regressions like: https://github.com/flutter/flutter/issues/140828
@@ -247,7 +304,72 @@ bool CompositorOpenGL::Present(FlutterWindowsView* view,
                   GL_NEAREST            // filter
   );
 
-  if (!surface->SwapBuffers()) {
+  return surface->SwapBuffers();
+}
+
+bool CompositorOpenGL::PresentComposition(FlutterWindowsView* view,
+                                          const FlutterLayer** layers,
+                                          size_t layers_count) {
+  if (!is_initialized_ && !Initialize()) {
+    return false;
+  }
+
+  // Flutter layers are as large as the frame, but platform views aren't. The
+  // frame size is unknown if there are only platform views.
+  auto flutter_layer =
+      std::find_if(layers, layers + layers_count, [](const auto* layer) {
+        return layer->type == kFlutterLayerContentTypeBackingStore;
+      });
+  if (flutter_layer == layers + layers_count) {
+    if (!view->OnEmptyFrameGenerated()) {
+      return false;
+    }
+  } else if (!view->OnFrameGenerated((*flutter_layer)->size.width,
+                                     (*flutter_layer)->size.height)) {
+    return false;
+  }
+
+  if (!view->composition_tree()) {
+    // The surface was resized and fell back to a regular window surface, which
+    // can only display one layer.
+    if (flutter_layer != layers + layers_count &&
+        !PresentLayer(view->surface(), **flutter_layer)) {
+      return false;
+    }
+    view->OnFramePresented();
+    return true;
+  }
+
+  std::vector<DirectCompositionTree::Layer> composition_layers;
+  size_t flutter_layer_count = 0;
+  for (size_t i = 0; i < layers_count; ++i) {
+    const FlutterLayer& layer = *layers[i];
+    DirectCompositionTree::Layer composition_layer;
+    if (layer.type == kFlutterLayerContentTypePlatformView) {
+      composition_layer.platform_view_id = layer.platform_view->identifier;
+      composition_layer.bounds = {
+          static_cast<float>(layer.offset.x),
+          static_cast<float>(layer.offset.y),
+          static_cast<float>(layer.offset.x + layer.size.width),
+          static_cast<float>(layer.offset.y + layer.size.height)};
+      composition_layer.clip = GetClip(*layer.platform_view);
+    } else {
+      auto surface =
+          flutter_layer_count == 0
+              ? static_cast<egl::CompositionSurface*>(view->surface())
+              : view->GetOverlaySurface(flutter_layer_count - 1,
+                                        layer.size.width, layer.size.height);
+      ++flutter_layer_count;
+      if (!surface || !PresentLayer(surface, layer)) {
+        return false;
+      }
+      composition_layer.content = surface->content();
+    }
+    composition_layers.push_back(std::move(composition_layer));
+  }
+
+  DirectCompositionTree* tree = view->composition_tree();
+  if (!tree->SetLayers(composition_layers) || !tree->Commit()) {
     return false;
   }
 
@@ -331,6 +453,14 @@ bool CompositorOpenGL::Clear(FlutterWindowsView* view) {
 
   if (!surface->SwapBuffers()) {
     return false;
+  }
+
+  if (DirectCompositionTree* tree = view->composition_tree()) {
+    DirectCompositionTree::Layer layer;
+    layer.content = static_cast<egl::CompositionSurface*>(surface)->content();
+    if (!tree->SetLayers({layer}) || !tree->Commit()) {
+      return false;
+    }
   }
 
   view->OnFramePresented();

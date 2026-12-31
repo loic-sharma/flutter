@@ -20,6 +20,7 @@
 #include "flutter/shell/platform/embedder/embedder.h"
 #include "flutter/shell/platform/windows/accessibility_bridge_windows.h"
 #include "flutter/shell/platform/windows/direct_composition_tree.h"
+#include "flutter/shell/platform/windows/egl/composition_surface.h"
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
 #include "flutter/shell/platform/windows/public/flutter_windows.h"
 #include "flutter/shell/platform/windows/window_binding_handler.h"
@@ -89,6 +90,22 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate {
   //
   // This might be nullptr or an invalid surface.
   egl::WindowSurface* surface() const;
+
+  // The visual tree that displays the view. Null unless DirectComposition is
+  // enabled. If not null, |surface| is an |egl::CompositionSurface|.
+  DirectCompositionTree* composition_tree() const {
+    return composition_tree_.get();
+  }
+
+  // Gets the surface for a Flutter layer that is displayed above others.
+  // Creates or resizes the surface if necessary. |index| starts at 0 and
+  // excludes the bottom Flutter layer, which uses |surface|.
+  //
+  // Must be called on the raster thread, and only if there is a
+  // |composition_tree|. Returns nullptr on failure.
+  egl::CompositionSurface* GetOverlaySurface(size_t index,
+                                             size_t width,
+                                             size_t height);
 
   // Return the currently configured HWND.
   virtual HWND GetWindowHandle() const;
@@ -494,6 +511,10 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate {
   // Null if using software rasterization, the surface hasn't been created yet,
   // or if surface creation failed.
   std::unique_ptr<egl::WindowSurface> surface_ = nullptr;
+
+  // The EGL surfaces for Flutter layers above |surface_|, from bottom to top.
+  // They are only used if there are platform views.
+  std::vector<std::unique_ptr<egl::WindowSurface>> overlay_surfaces_;
 
   // Keeps track of pointer states in relation to the window.
   std::unordered_map<int32_t, std::unique_ptr<PointerState>> pointer_states_;

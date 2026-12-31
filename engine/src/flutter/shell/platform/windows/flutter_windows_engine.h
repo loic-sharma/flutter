@@ -27,6 +27,7 @@
 #include "flutter/shell/platform/windows/accessibility_plugin.h"
 #include "flutter/shell/platform/windows/compositor.h"
 #include "flutter/shell/platform/windows/cursor_handler.h"
+#include "flutter/shell/platform/windows/direct_composition_tree.h"
 #include "flutter/shell/platform/windows/egl/manager.h"
 #include "flutter/shell/platform/windows/egl/proc_table.h"
 #include "flutter/shell/platform/windows/flutter_desktop_messenger.h"
@@ -189,6 +190,13 @@ class FlutterWindowsEngine {
   //
   // This is a prototype. See: https://github.com/flutter/flutter/issues/31713
   bool enable_direct_composition() const { return enable_direct_composition_; }
+
+  // What Flutter layers are drawn to if DirectComposition is enabled. Set by
+  // the
+  // --direct-composition-content=[swapchain|surface] engine switch.
+  DirectCompositionTree::ContentType direct_composition_content() const {
+    return direct_composition_content_;
+  }
 
   WindowProcDelegateManager* window_proc_delegate_manager() {
     return window_proc_delegate_manager_.get();
@@ -520,6 +528,8 @@ class FlutterWindowsEngine {
   bool enable_impeller_ = false;
 
   bool enable_direct_composition_ = false;
+  DirectCompositionTree::ContentType direct_composition_content_ =
+      DirectCompositionTree::ContentType::kSwapChain;
 
   // The manager for WindowProc delegate registration and callbacks.
   std::unique_ptr<WindowProcDelegateManager> window_proc_delegate_manager_;

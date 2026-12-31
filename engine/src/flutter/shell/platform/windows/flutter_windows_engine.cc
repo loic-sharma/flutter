@@ -211,6 +211,12 @@ FlutterWindowsEngine::FlutterWindowsEngine(
       enable_direct_composition_ = true;
     } else if (env_switch == "--enable-direct-composition=false") {
       enable_direct_composition_ = false;
+    } else if (env_switch == "--direct-composition-content=surface") {
+      direct_composition_content_ =
+          DirectCompositionTree::ContentType::kSurface;
+    } else if (env_switch == "--direct-composition-content=swapchain") {
+      direct_composition_content_ =
+          DirectCompositionTree::ContentType::kSwapChain;
     }
   }
   enable_impeller_ = enable_impeller;

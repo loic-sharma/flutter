@@ -11,6 +11,7 @@
 #include "flutter/impeller/renderer/backend/gles/proc_table_gles.h"
 #include "flutter/shell/platform/embedder/embedder.h"
 #include "flutter/shell/platform/windows/compositor.h"
+#include "flutter/shell/platform/windows/egl/window_surface.h"
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
 
 namespace flutter {
@@ -74,6 +75,15 @@ class CompositorOpenGL : public Compositor {
 
   // Initialize the compositor. This must run on the raster thread.
   bool Initialize();
+
+  // Copies a Flutter layer to |surface| and presents the surface.
+  bool PresentLayer(egl::WindowSurface* surface, const FlutterLayer& layer);
+
+  // Displays the layers using the view's DirectComposition tree. Unlike other
+  // views, this supports multiple layers and platform views.
+  bool PresentComposition(FlutterWindowsView* view,
+                          const FlutterLayer** layers,
+                          size_t layers_count);
 
   // Clear the view's surface and removes any previously presented layers.
   bool Clear(FlutterWindowsView* view);

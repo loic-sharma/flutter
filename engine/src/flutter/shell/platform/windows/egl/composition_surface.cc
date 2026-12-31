@@ -58,28 +58,42 @@ CompositionSurface::CompositionSurface(
     EGLContext context,
     EGLSurface surface,
     Microsoft::WRL::ComPtr<IDXGISwapChain1> swap_chain,
-    std::shared_ptr<DirectCompositionTree> tree,
     size_t width,
     size_t height)
     : WindowSurface(display, context, surface, width, height),
-      swap_chain_(std::move(swap_chain)),
-      tree_(std::move(tree)) {}
+      swap_chain_(std::move(swap_chain)) {}
+
+CompositionSurface::CompositionSurface(
+    EGLDisplay display,
+    EGLContext context,
+    EGLSurface surface,
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture,
+    Microsoft::WRL::ComPtr<IDCompositionSurface> composition_surface,
+    size_t width,
+    size_t height)
+    : WindowSurface(display, context, surface, width, height),
+      texture_(std::move(texture)),
+      composition_surface_(std::move(composition_surface)) {}
 
 bool CompositionSurface::Destroy() {
   if (!WindowSurface::Destroy()) {
     return false;
   }
 
-  // If attached, the tree keeps the swapchain alive and on screen until its
-  // content is replaced.
+  // If displayed, the tree keeps the content alive until it is replaced.
   swap_chain_.Reset();
-  tree_.reset();
+  texture_.Reset();
+  composition_surface_.Reset();
   return true;
 }
 
 bool CompositionSurface::SwapBuffers() const {
   if (!IsValid()) {
     return false;
+  }
+
+  if (composition_surface_) {
+    return UpdateCompositionSurface();
   }
 
   HRESULT result = swap_chain_->Present(composition_vsync_enabled_ ? 1 : 0, 0);
@@ -89,23 +103,53 @@ bool CompositionSurface::SwapBuffers() const {
     return false;
   }
 
-  if (!attached_) {
-    // Attach after the first frame is ready so that an empty swapchain is never
-    // displayed. |Present| only queues the frame. If the tree is committed
-    // before the GPU finishes, DWM can compose the new swapchain while it is
-    // still empty. Every resize creates a swapchain, so the window would flash
-    // while it is being resized.
+  if (!presented_) {
+    // |Present| only queues the frame. If the tree is committed before the GPU
+    // finishes, DWM can compose the new swapchain while it is still empty.
+    // Every resize creates a swapchain, so the window would flash while it is
+    // being resized.
     //
     // If the wait fails, display the swapchain anyway. A flash is better than
     // stale content.
     WaitForGpu(swap_chain_.Get());
-    if (!tree_->SetFlutterLayerContent(swap_chain_.Get()) || !tree_->Commit()) {
-      return false;
-    }
-    attached_ = true;
+    presented_ = true;
   }
 
   return true;
+}
+
+bool CompositionSurface::UpdateCompositionSurface() const {
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> target;
+  POINT offset = {};
+  HRESULT result = composition_surface_->BeginDraw(
+      /*updateRect=*/nullptr, IID_PPV_ARGS(&target), &offset);
+  if (FAILED(result)) {
+    FML_LOG(ERROR) << "Beginning to update the composition surface failed: "
+                   << std::hex << result;
+    return false;
+  }
+
+  Microsoft::WRL::ComPtr<ID3D11Device> device;
+  Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+  texture_->GetDevice(&device);
+  device->GetImmediateContext(&context);
+  context->CopySubresourceRegion(target.Get(), 0, offset.x, offset.y, 0,
+                                 texture_.Get(), 0, nullptr);
+
+  result = composition_surface_->EndDraw();
+  if (FAILED(result)) {
+    FML_LOG(ERROR) << "Updating the composition surface failed: " << std::hex
+                   << result;
+    return false;
+  }
+  return true;
+}
+
+IUnknown* CompositionSurface::content() const {
+  if (composition_surface_) {
+    return composition_surface_.Get();
+  }
+  return swap_chain_.Get();
 }
 
 bool CompositionSurface::SetVSyncEnabled(bool enabled) {

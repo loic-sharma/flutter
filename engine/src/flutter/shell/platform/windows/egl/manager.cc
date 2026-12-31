@@ -465,10 +465,46 @@ std::unique_ptr<WindowSurface> Manager::CreateCompositionSurface(
   // and IO threads, but does not cover presents that bypass ANGLE.
   multithread->SetMultithreadProtected(TRUE);
 
+  // Swapchains and textures cannot be empty, but views can.
+  const UINT content_width = static_cast<UINT>(std::max<size_t>(width, 1));
+  const UINT content_height = static_cast<UINT>(std::max<size_t>(height, 1));
+  const EGLint attributes[] = {EGL_NONE};
+
+  if (tree->content_type() == DirectCompositionTree::ContentType::kSurface) {
+    auto composition_surface =
+        tree->CreateSurface(content_width, content_height);
+    if (!composition_surface) {
+      return nullptr;
+    }
+
+    CD3D11_TEXTURE2D_DESC texture_desc(
+        DXGI_FORMAT_B8G8R8A8_UNORM, content_width, content_height,
+        /*arraySize=*/1, /*mipLevels=*/1,
+        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    HRESULT texture_result =
+        device->CreateTexture2D(&texture_desc, nullptr, &texture);
+    if (FAILED(texture_result)) {
+      FML_LOG(ERROR) << "Failed to create the composition surface's texture: "
+                     << std::hex << texture_result;
+      return nullptr;
+    }
+
+    EGLSurface surface = CreateSurfaceFromHandle(
+        EGL_D3D_TEXTURE_ANGLE, static_cast<EGLClientBuffer>(texture.Get()),
+        attributes);
+    if (surface == EGL_NO_SURFACE) {
+      LogEGLError("Failed to wrap the composition surface's texture");
+      return nullptr;
+    }
+    return std::make_unique<CompositionSurface>(
+        display_, render_context_->GetHandle(), surface, std::move(texture),
+        std::move(composition_surface), width, height);
+  }
+
   DXGI_SWAP_CHAIN_DESC1 desc = {};
-  // Swapchains cannot be empty, but views can.
-  desc.Width = static_cast<UINT>(std::max<size_t>(width, 1));
-  desc.Height = static_cast<UINT>(std::max<size_t>(height, 1));
+  desc.Width = content_width;
+  desc.Height = content_height;
   desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
   desc.SampleDesc.Count = 1;
   desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT;
@@ -494,7 +530,6 @@ std::unique_ptr<WindowSurface> Manager::CreateCompositionSurface(
     return nullptr;
   }
 
-  const EGLint attributes[] = {EGL_NONE};
   EGLSurface surface = CreateSurfaceFromHandle(
       EGL_D3D_TEXTURE_ANGLE, static_cast<EGLClientBuffer>(back_buffer.Get()),
       attributes);
@@ -505,7 +540,7 @@ std::unique_ptr<WindowSurface> Manager::CreateCompositionSurface(
 
   return std::make_unique<CompositionSurface>(
       display_, render_context_->GetHandle(), surface, std::move(swap_chain),
-      std::move(tree), width, height);
+      width, height);
 }
 
 bool Manager::HasContextCurrent() {
