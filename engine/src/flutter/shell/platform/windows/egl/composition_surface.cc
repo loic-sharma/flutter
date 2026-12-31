@@ -4,12 +4,54 @@
 
 #include "flutter/shell/platform/windows/egl/composition_surface.h"
 
+#include <wrl/wrappers/corewrappers.h>
 #include <utility>
 
 #include "flutter/fml/logging.h"
 
 namespace flutter {
 namespace egl {
+
+namespace {
+
+// The longest to wait for the GPU before displaying a swapchain. This is only a
+// safeguard against a hung GPU.
+constexpr DWORD kGpuTimeoutMilliseconds = 1000;
+
+// Blocks until the GPU has finished all work submitted to the swapchain's
+// device, including presents.
+bool WaitForGpu(IDXGISwapChain1* swap_chain) {
+  Microsoft::WRL::ComPtr<IDXGIDevice2> device;
+  HRESULT result = swap_chain->GetDevice(IID_PPV_ARGS(&device));
+  if (FAILED(result)) {
+    FML_LOG(ERROR) << "Getting the composition swapchain's device failed: "
+                   << std::hex << result;
+    return false;
+  }
+
+  Microsoft::WRL::Wrappers::Event event(::CreateEvent(
+      nullptr, /*bManualReset=*/FALSE, /*bInitialState=*/FALSE, nullptr));
+  if (!event.IsValid()) {
+    FML_LOG(ERROR) << "Creating the GPU event failed: " << ::GetLastError();
+    return false;
+  }
+
+  // This also flushes the device's pending commands.
+  result = device->EnqueueSetEvent(event.Get());
+  if (FAILED(result)) {
+    FML_LOG(ERROR) << "Enqueuing the GPU event failed: " << std::hex << result;
+    return false;
+  }
+
+  if (::WaitForSingleObject(event.Get(), kGpuTimeoutMilliseconds) !=
+      WAIT_OBJECT_0) {
+    FML_LOG(ERROR) << "Waiting for the GPU failed.";
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
 
 CompositionSurface::CompositionSurface(
     EGLDisplay display,
@@ -48,7 +90,15 @@ bool CompositionSurface::SwapBuffers() const {
   }
 
   if (!attached_) {
-    // Attach after presenting so that an empty swapchain is never displayed.
+    // Attach after the first frame is ready so that an empty swapchain is never
+    // displayed. |Present| only queues the frame. If the tree is committed
+    // before the GPU finishes, DWM can compose the new swapchain while it is
+    // still empty. Every resize creates a swapchain, so the window would flash
+    // while it is being resized.
+    //
+    // If the wait fails, display the swapchain anyway. A flash is better than
+    // stale content.
+    WaitForGpu(swap_chain_.Get());
     if (!tree_->SetFlutterLayerContent(swap_chain_.Get()) || !tree_->Commit()) {
       return false;
     }
