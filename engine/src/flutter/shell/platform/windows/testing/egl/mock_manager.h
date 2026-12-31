@@ -25,6 +25,11 @@ class MockManager : public flutter::egl::Manager {
               (HWND, size_t, size_t),
               (override));
 
+  MOCK_METHOD(std::unique_ptr<flutter::egl::WindowSurface>,
+              CreateCompositionSurface,
+              (std::shared_ptr<DirectCompositionTree>, size_t, size_t),
+              (override));
+
   MOCK_METHOD(flutter::egl::Context*, render_context, (), (const, override));
   MOCK_METHOD(flutter::egl::Context*, resource_context, (), (const, override));
   MOCK_METHOD(bool, surface_origin_is_top_left, (), (const, override));

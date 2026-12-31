@@ -25,6 +25,11 @@ class ViewModifier {
     view_->surface_ = std::move(surface);
   }
 
+  // The view's DirectComposition tree. Null if the view uses a window surface.
+  DirectCompositionTree* composition_tree() const {
+    return view_->composition_tree_.get();
+  }
+
  private:
   FlutterWindowsView* view_;
 

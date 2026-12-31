@@ -809,14 +809,45 @@ void FlutterWindowsView::CreateRenderSurface() {
 
   if (engine_->egl_manager()) {
     PhysicalWindowBounds bounds = binding_handler_->GetPhysicalWindowBounds();
-    surface_ = engine_->egl_manager()->CreateWindowSurface(
-        GetWindowHandle(), bounds.width, bounds.height);
+
+    if (engine_->enable_direct_composition()) {
+      Microsoft::WRL::ComPtr<ID3D11Device> device;
+      if (engine_->egl_manager()->GetDevice(&device)) {
+        composition_tree_ =
+            DirectCompositionTree::Create(device.Get(), GetWindowHandle());
+      }
+      if (!composition_tree_) {
+        FML_LOG(ERROR) << "Failed to create the DirectComposition tree. "
+                          "Falling back to a window surface.";
+      }
+    }
+
+    surface_ = CreateSizedSurface(bounds.width, bounds.height);
 
     UpdateVsync(*engine_, surface_.get(), NeedsVsync());
 
     resize_target_width_ = bounds.width;
     resize_target_height_ = bounds.height;
   }
+}
+
+std::unique_ptr<egl::WindowSurface> FlutterWindowsView::CreateSizedSurface(
+    size_t width,
+    size_t height) {
+  egl::Manager* manager = engine_->egl_manager();
+  if (composition_tree_) {
+    auto surface =
+        manager->CreateCompositionSurface(composition_tree_, width, height);
+    if (surface) {
+      return surface;
+    }
+
+    FML_LOG(ERROR) << "Failed to create a composition surface. Falling back to "
+                      "a window surface.";
+    composition_tree_.reset();
+  }
+
+  return manager->CreateWindowSurface(GetWindowHandle(), width, height);
 }
 
 bool FlutterWindowsView::ResizeRenderSurface(size_t width, size_t height) {
@@ -838,8 +869,7 @@ bool FlutterWindowsView::ResizeRenderSurface(size_t width, size_t height) {
   }
 
   std::unique_ptr<egl::WindowSurface> resized_surface =
-      engine_->egl_manager()->CreateWindowSurface(GetWindowHandle(), width,
-                                                  height);
+      CreateSizedSurface(width, height);
   if (!resized_surface) {
     FML_LOG(ERROR) << "View resize failed to create surface";
     return false;

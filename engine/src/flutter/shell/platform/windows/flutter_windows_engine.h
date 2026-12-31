@@ -183,6 +183,13 @@ class FlutterWindowsEngine {
   // rendering using software instead of OpenGL.
   egl::Manager* egl_manager() const { return egl_manager_.get(); }
 
+  // Whether views should be displayed using a DirectComposition visual tree
+  // that Flutter owns. Enabled by the --enable-direct-composition engine
+  // switch.
+  //
+  // This is a prototype. See: https://github.com/flutter/flutter/issues/31713
+  bool enable_direct_composition() const { return enable_direct_composition_; }
+
   WindowProcDelegateManager* window_proc_delegate_manager() {
     return window_proc_delegate_manager_.get();
   }
@@ -511,6 +518,8 @@ class FlutterWindowsEngine {
   bool high_contrast_enabled_ = false;
 
   bool enable_impeller_ = false;
+
+  bool enable_direct_composition_ = false;
 
   // The manager for WindowProc delegate registration and callbacks.
   std::unique_ptr<WindowProcDelegateManager> window_proc_delegate_manager_;

@@ -206,6 +206,11 @@ FlutterWindowsEngine::FlutterWindowsEngine(
       enable_impeller = true;
     } else if (env_switch == "--enable-impeller=false") {
       enable_impeller = false;
+    } else if (env_switch == "--enable-direct-composition" ||
+               env_switch == "--enable-direct-composition=true") {
+      enable_direct_composition_ = true;
+    } else if (env_switch == "--enable-direct-composition=false") {
+      enable_direct_composition_ = false;
     }
   }
   enable_impeller_ = enable_impeller;

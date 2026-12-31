@@ -4,10 +4,12 @@
 
 #include "flutter/shell/platform/windows/egl/manager.h"
 
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
 #include "flutter/fml/logging.h"
+#include "flutter/shell/platform/windows/egl/composition_surface.h"
 #include "flutter/shell/platform/windows/egl/egl.h"
 
 namespace flutter {
@@ -248,10 +250,18 @@ bool Manager::InitializeDisplay(
       continue;
     }
 
+    const char* extensions = ::eglQueryString(display_, EGL_EXTENSIONS);
+    const bool has_surface_orientation =
+        extensions != nullptr &&
+        HasExtension(extensions, "EGL_ANGLE_surface_orientation");
+
+    // Check what the display uses instead of what was requested. ANGLE caches
+    // displays per process without considering the present path, so this can be
+    // a display that another manager created with a different present path.
+    present_path_fast_ = extensions != nullptr && !has_surface_orientation;
+
     if (allow_inverted_surface) {
-      const char* extensions = ::eglQueryString(display_, EGL_EXTENSIONS);
-      if (extensions != nullptr &&
-          HasExtension(extensions, "EGL_ANGLE_surface_orientation")) {
+      if (has_surface_orientation) {
         surface_orientation_ = EGL_SURFACE_ORIENTATION_INVERT_Y_ANGLE;
       } else {
         // Rendering stays correct because |surface_origin_is_top_left| will
@@ -414,6 +424,88 @@ std::unique_ptr<WindowSurface> Manager::CreateWindowSurface(HWND hwnd,
 
   return std::make_unique<WindowSurface>(display_, render_context_->GetHandle(),
                                          surface, width, height);
+}
+
+std::unique_ptr<WindowSurface> Manager::CreateCompositionSurface(
+    std::shared_ptr<DirectCompositionTree> tree,
+    size_t width,
+    size_t height) {
+  if (!tree || !is_valid_) {
+    return nullptr;
+  }
+
+  // ANGLE flips window surfaces as it presents them, unless they are inverted.
+  // It does not present wrapped textures, so OpenGL's row 0 is displayed at the
+  // top. This is correct for inverted surfaces, and for present path fast as
+  // ANGLE then flips while drawing. Otherwise, the content would be upside
+  // down. EGL_SURFACE_ORIENTATION_ANGLE is not allowed on wrapped textures.
+  if (!surface_origin_is_top_left() && !present_path_fast_) {
+    FML_LOG(WARNING) << "Composition surfaces are not supported by this ANGLE "
+                        "display.";
+    return nullptr;
+  }
+
+  Microsoft::WRL::ComPtr<ID3D11Device> device;
+  if (!GetDevice(&device)) {
+    return nullptr;
+  }
+
+  Microsoft::WRL::ComPtr<ID3D10Multithread> multithread;
+  Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+  Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+  Microsoft::WRL::ComPtr<IDXGIFactory2> factory;
+  if (FAILED(device.As(&multithread)) || FAILED(device.As(&dxgi_device)) ||
+      FAILED(dxgi_device->GetAdapter(&adapter)) ||
+      FAILED(adapter->GetParent(IID_PPV_ARGS(&factory)))) {
+    FML_LOG(ERROR) << "Failed to get the DXGI factory.";
+    return nullptr;
+  }
+
+  // ANGLE's lock serializes its own use of the immediate context by the raster
+  // and IO threads, but does not cover presents that bypass ANGLE.
+  multithread->SetMultithreadProtected(TRUE);
+
+  DXGI_SWAP_CHAIN_DESC1 desc = {};
+  // Swapchains cannot be empty, but views can.
+  desc.Width = static_cast<UINT>(std::max<size_t>(width, 1));
+  desc.Height = static_cast<UINT>(std::max<size_t>(height, 1));
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.SampleDesc.Count = 1;
+  desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT;
+  desc.BufferCount = 2;
+  desc.Scaling = DXGI_SCALING_STRETCH;
+  desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+  desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+
+  Microsoft::WRL::ComPtr<IDXGISwapChain1> swap_chain;
+  HRESULT result = factory->CreateSwapChainForComposition(
+      device.Get(), &desc, /*pRestrictToOutput=*/nullptr, &swap_chain);
+  if (FAILED(result)) {
+    FML_LOG(ERROR) << "Failed to create the composition swapchain: " << std::hex
+                   << result;
+    return nullptr;
+  }
+
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> back_buffer;
+  result = swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer));
+  if (FAILED(result)) {
+    FML_LOG(ERROR) << "Failed to get the swapchain's back buffer: " << std::hex
+                   << result;
+    return nullptr;
+  }
+
+  const EGLint attributes[] = {EGL_NONE};
+  EGLSurface surface = CreateSurfaceFromHandle(
+      EGL_D3D_TEXTURE_ANGLE, static_cast<EGLClientBuffer>(back_buffer.Get()),
+      attributes);
+  if (surface == EGL_NO_SURFACE) {
+    LogEGLError("Failed to wrap the composition swapchain's back buffer");
+    return nullptr;
+  }
+
+  return std::make_unique<CompositionSurface>(
+      display_, render_context_->GetHandle(), surface, std::move(swap_chain),
+      std::move(tree), width, height);
 }
 
 bool Manager::HasContextCurrent() {

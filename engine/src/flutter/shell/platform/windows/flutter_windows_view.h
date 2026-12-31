@@ -19,6 +19,7 @@
 #include "flutter/shell/platform/common/client_wrapper/include/flutter/plugin_registrar.h"
 #include "flutter/shell/platform/embedder/embedder.h"
 #include "flutter/shell/platform/windows/accessibility_bridge_windows.h"
+#include "flutter/shell/platform/windows/direct_composition_tree.h"
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
 #include "flutter/shell/platform/windows/public/flutter_windows.h"
 #include "flutter/shell/platform/windows/window_binding_handler.h"
@@ -476,6 +477,17 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate {
 
   // Mocks win32 APIs.
   std::shared_ptr<WindowsProcTable> windows_proc_table_;
+
+  // Creates the EGL surface for the view.
+  //
+  // Uses |composition_tree_| if it is available. If that fails, the tree is
+  // destroyed and the view uses a regular window surface from then on.
+  std::unique_ptr<egl::WindowSurface> CreateSizedSurface(size_t width,
+                                                         size_t height);
+
+  // The visual tree that displays |surface_|. Null unless DirectComposition is
+  // enabled. Kept when the surface is resized.
+  std::shared_ptr<DirectCompositionTree> composition_tree_;
 
   // The EGL surface backing the view.
   //

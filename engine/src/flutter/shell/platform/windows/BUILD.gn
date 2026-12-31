@@ -52,10 +52,14 @@ source_set("flutter_windows_source") {
     "cursor_handler.h",
     "direct_manipulation.cc",
     "direct_manipulation.h",
+    "direct_composition_tree.cc",
+    "direct_composition_tree.h",
     "display_manager.cc",
     "display_manager.h",
     "dpi_utils.cc",
     "dpi_utils.h",
+    "egl/composition_surface.cc",
+    "egl/composition_surface.h",
     "egl/context.cc",
     "egl/context.h",
     "egl/egl.cc",
@@ -154,6 +158,7 @@ source_set("flutter_windows_source") {
   ]
 
   libs = [
+    "dcomp.lib",
     "dwmapi.lib",
     "imm32.lib",
   ]

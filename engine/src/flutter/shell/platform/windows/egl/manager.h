@@ -22,6 +22,7 @@
 #include <optional>
 
 #include "flutter/fml/macros.h"
+#include "flutter/shell/platform/windows/direct_composition_tree.h"
 #include "flutter/shell/platform/windows/egl/context.h"
 #include "flutter/shell/platform/windows/egl/surface.h"
 #include "flutter/shell/platform/windows/egl/window_surface.h"
@@ -79,6 +80,18 @@ class Manager {
   virtual std::unique_ptr<WindowSurface> CreateWindowSurface(HWND hwnd,
                                                              size_t width,
                                                              size_t height);
+
+  // Creates an EGL surface that is displayed by |tree| rather than by a
+  // swapchain that ANGLE creates for an HWND.
+  //
+  // The surface has the same origin as those from |CreateWindowSurface|.
+  //
+  // Returns nullptr on failure, or if ANGLE's configuration would display the
+  // surface upside down. |CreateWindowSurface| should be used instead.
+  virtual std::unique_ptr<WindowSurface> CreateCompositionSurface(
+      std::shared_ptr<DirectCompositionTree> tree,
+      size_t width,
+      size_t height);
 
   // Check if the current thread has a context bound.
   bool HasContextCurrent();
@@ -154,6 +167,9 @@ class Manager {
   // Either 0 or EGL_SURFACE_ORIENTATION_INVERT_Y_ANGLE. Non-zero only when the
   // caller opted in and ANGLE advertised EGL_ANGLE_surface_orientation.
   EGLint surface_orientation_ = 0;
+
+  // Whether the display uses EGL_EXPERIMENTAL_PRESENT_PATH_FAST_ANGLE.
+  bool present_path_fast_ = false;
 
   // EGL representation of native display.
   EGLDisplay display_ = EGL_NO_DISPLAY;
