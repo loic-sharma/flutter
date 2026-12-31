@@ -1,0 +1,19 @@
+name: platform_views_demo
+description: "Prototype demos for Windows platform views."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.15.0-309.0.dev
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
