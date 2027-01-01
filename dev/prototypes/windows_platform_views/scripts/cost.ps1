@@ -1,4 +1,4 @@
-param([string]$Exe, [string]$Name, [string]$Switches = '', [int]$Pv = 0, [string]$Csv, [string]$Shot = '')
+param([string]$Exe, [string]$Name, [string]$Switches = '', [int]$Pv = 0, [string]$Csv, [string]$Shot = '', [switch]$FullScreen)
 Add-Type -ReferencedAssemblies System.Drawing.Common,System.Private.Windows.Core,System.Private.Windows.GdiPlus,System.Drawing.Primitives,System.Runtime,System.Collections,System.Threading,System.Threading.Thread,System.Runtime.InteropServices -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices; using System.Threading;
 public static class M {
@@ -11,7 +11,13 @@ public static class M {
   [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
   static double Now => Stopwatch.GetTimestamp() * 1e6 / Stopwatch.Frequency;
   static P o; static double s; static Bitmap b;
-  public static void Place(IntPtr h, int w, int t) { SetWindowPos(h, (IntPtr)(-1), 20, 20, w, t, 0x10); s = GetDpiForWindow(h) / 96.0; o = new P(); ClientToScreen(h, ref o); b = new Bitmap((int)(16 * 13 * s), 2, PixelFormat.Format32bppRgb); }
+  [DllImport("user32.dll", EntryPoint="SetWindowLongPtrW")] static extern IntPtr SetStyle(IntPtr h, int i, IntPtr v);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  public static void Place(IntPtr h, int w, int t, bool full) {
+    if (full) { SetStyle(h, -16, (IntPtr)(-1879048192)); SetStyle(h, -20, IntPtr.Zero); SetWindowPos(h, IntPtr.Zero, 0, 0, GetSystemMetrics(0), GetSystemMetrics(1), 0x20); SetForegroundWindow(h); }
+    else SetWindowPos(h, (IntPtr)(-1), 20, 20, w, t, 0x10);
+    s = GetDpiForWindow(h) / 96.0; o = new P(); ClientToScreen(h, ref o); b = new Bitmap((int)(16 * 13 * s), 2, PixelFormat.Format32bppRgb); }
   static int Read() { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(o.X, o.Y + (int)(8 * s), 0, 0, b.Size);
     int v = 0; for (int i = 0; i < 13; i++) if (b.GetPixel((int)((16 * i + 8) * s), 0).R > 128) v |= 1 << i; return v; }
   // The time at which each frame number was first seen.
@@ -38,7 +44,7 @@ $psi.Environment['FLUTTER_ENGINE_SWITCHES'] = "$($sw.Count)"; $i = 1; foreach ($
 $p = [Diagnostics.Process]::Start($psi); $err = $p.StandardError.ReadToEndAsync()
 try {
   for ($i = 0; $i -lt 80 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 100; $p.Refresh() }
-  $h = $p.MainWindowHandle; [M]::Place($h, 1600, 1000); Start-Sleep 2; [M]::Place($h, 1600, 1000)
+  $h = $p.MainWindowHandle; [M]::Place($h, 1600, 1000, $FullScreen); Start-Sleep 2; [M]::Place($h, 1600, 1000, $FullScreen)
   $seen = [M]::Frames(4)
   $cpu0 = $p.TotalProcessorTime; $t0 = [Diagnostics.Stopwatch]::StartNew()
   $g = 1..3 | ForEach-Object { [pscustomobject]@{ a = Gpu $p.Id; d = Gpu $dwm }; Start-Sleep -Milliseconds 500 }
