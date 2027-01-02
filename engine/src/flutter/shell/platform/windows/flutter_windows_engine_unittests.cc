@@ -7,6 +7,7 @@
 #include <vector>
 #include "flutter/shell/platform/windows/flutter_windows_engine.h"
 
+#include "flutter/fml/log_settings.h"
 #include "flutter/fml/logging.h"
 #include "flutter/fml/macros.h"
 #include "flutter/shell/platform/embedder/embedder.h"
@@ -1993,6 +1994,10 @@ TEST_F(FlutterWindowsEngineTest, UpdateSemanticsMultiView) {
 
 #ifndef FLUTTER_RELEASE
 TEST_F(FlutterWindowsEngineTest, MaxD3DFeatureLevelCapsANGLEDevice) {
+  // Starting an engine sets the process-wide minimum log level to kLogError
+  // unless verbose logging is enabled. Ensure warnings are enabled so the
+  // log message captured below is not suppressed by an earlier test.
+  fml::ScopedSetLogSettings log_settings({.min_log_level = fml::kLogWarning});
   fml::testing::LogCapture log_capture;
   _putenv_s("FLUTTER_WINDOWS_MAX_D3D_FEATURE_LEVEL", "10_0");
   FlutterWindowsEngineBuilder builder{GetContext()};
